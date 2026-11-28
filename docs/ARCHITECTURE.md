@@ -7,17 +7,16 @@ This document is the single source of truth shared across **Firmware (`codebase/
 ## 1. Zero-Lambda Integration Design
 
 * **AWS IoT Core (MQTT over TLS, port `8883`):** Handles all real-time messaging between the ESP32 and the Flutter mobile/desktop app using X.509 certificates.
-  * **ESP32 Thing:** `BEC039-Capstone-Thing-Alsonado` (existing device certificate).
-  * **Flutter App Client:** `BEC039-Capstone-App-Client` (2nd certificate created in AWS IoT Core with the policy in `cloud/iot_core/app_policy.json`).
+  * **ESP32 Thing:** `<THING_NAME>` — set once in `codebase/secrets.h` (`THING_NAME`), the app (`--dart-define=THING_NAME=...`) and `cloud/iot_core/app_policy.json`. Also used as `device_id` in Supabase.
+  * **Flutter App Client:** `<APP_CLIENT_ID>` (2nd certificate, see `cloud/iot_core/app_policy.json`; `--dart-define=MQTT_CLIENT_ID=...`).
 * **Supabase (PostgreSQL + Auth + Realtime):**
   * `Supabase Auth`: Admin login in the Flutter app.
-  * `PostgreSQL` (`allowed_users`, `device_state`, `access_logs`): Relational SQL storage with Row Level Security (`RLS`) and Realtime streams.
-* **How ESP32 stays in sync without Lambda:**
-  * Whenever the Flutter app adds or deletes a user in Supabase `allowed_users`, it also publishes the full `users` JSON list to `devices/BEC039-Capstone-Thing-Alsonado/users` with **`retain = true`**.
-  * AWS IoT Core retains the latest message on that topic, so whenever the ESP32 boots or reconnects and subscribes to `.../users`, it automatically receives the latest user list and caches it in flash (`Preferences` / NVS) for offline RFID & PIN access.
+  * `PostgreSQL` (`allowed_users`, `device_state`, `device_settings`, `access_logs`, `fire_alerts`): Relational SQL with RLS and Realtime streams.
+* **Retained user sync:** Flutter publishes the full `allowed_users` list to `.../users` with `retain = true` after every add/delete, so the ESP32 always receives the current list on boot/reconnect and caches it in NVS.
+* **Retained config sync:** Flutter publishes the access mode to `.../config` with `retain = true` after every change (same pattern); the ESP32 caches it in NVS.
 
 > [!NOTE]
-> Direct X.509 TLS MQTT connections on port `8883` work on **Android, iOS, Windows, and macOS** builds of Flutter (`mqtt_client`). They do **not** work in a browser (`flutter run -d chrome`) because browsers restrict raw TLS sockets and require WebSockets + IAM/Cognito auth.
+> Direct X.509 TLS MQTT on port `8883` works on **Android, iOS, Windows, and macOS**. It does **not** work in Flutter Web.
 
 ---
 
@@ -25,25 +24,27 @@ This document is the single source of truth shared across **Firmware (`codebase/
 
 > [!IMPORTANT]
 > - **RC522 MUST connect to 3.3V** (5V will damage the module).
-> - **SG90 Servo MUST use an external 5V power supply** with **GND tied to ESP32 GND** to prevent Wi-Fi/TLS brownout resets.
-> - **GPIO 34, 35, 36, 39 are input-only and have NO internal pull-up resistors.** Add a **10 kΩ pull-up resistor to 3.3V** on each keypad column pin (`34, 35, 36, 39`).
-> - Do **not** use GPIO `6–11` (flash) or `12` (boot voltage strapping).
+> - **SG90 Servo MUST use an external 5V supply** with a **shared GND** to prevent brownout resets.
+> - **GPIO 34, 35, 36, 39 are input-only with NO internal pull-ups.** Add a **10 kΩ pull-up to 3.3V** on each keypad column.
+> - Do **not** use GPIO `6–11` (flash) or `12` (boot strapping).
 
 | Component | Signal | ESP32 GPIO | Notes |
 | :--- | :--- | :--- | :--- |
-| **SG90 Servo** | `PWM` | `13` | `5V` from external supply, shared `GND` |
-| **Push Button** | `IN` | `16` | Wired to `GND`, uses `INPUT_PULLUP` |
-| **Active Buzzer** | `OUT` | `17` | 3.3V signal (use transistor if high current) |
-| **RGB LED (Common Cathode)** | `R / G / B` | `25 / 26 / 27` | 330Ω resistor per color leg to `GND` |
-| **RC522 RFID (SPI)** | `SCK` | `18` | Standard VSPI SCK |
-| **RC522 RFID (SPI)** | `MISO` | `19` | Standard VSPI MISO |
-| **RC522 RFID (SPI)** | `MOSI` | `23` | Standard VSPI MOSI |
-| **RC522 RFID (SPI)** | `SDA (SS)` | `5` | Chip select |
-| **RC522 RFID (SPI)** | `RST` | `22` | Reset |
-| **4×4 Keypad (Rows)** | `R1..R4` | `32, 33, 14, 4` | Configured as `OUTPUT` |
-| **4×4 Keypad (Cols)** | `C1..C4` | `34, 35, 36, 39` | Configured as `INPUT` + **10 kΩ pull-up to 3.3V** |
-
-*Alternative:* Adding a **PCF8574 I2C expander** for the keypad (`SDA=21`, `SCL=22`) removes the 4 external resistors and frees 6 GPIOs (move RC522 `RST` to `4`).
+| **SG90 Servo** | `PWM` | `13` | External 5V supply, shared GND |
+| **Push Button** | `IN` | `16` | Wired to GND, `INPUT_PULLUP` |
+| **Active Buzzer** | `OUT` | `17` | 3.3V signal |
+| **RGB LED — Red** | `R` | `25` | 330Ω to GND |
+| **RGB LED — Green** | `G` | `26` | 330Ω to GND |
+| **RGB LED — Blue** | `B` | `27` | 330Ω to GND |
+| **Flame Sensor** | `DO` | `15` | Active-LOW (LOW = fire detected). Module supplies its own pull-up. **Falling-edge interrupt.** |
+| **DHT11 / DHT22** | `DATA` | `21` | Powered from 3.3V. Bare sensor needs a 10 kΩ pull-up to 3.3V (modules have one). Type set by `DHT_TYPE` in `main.cpp`. |
+| **RC522 RFID** | `SCK` | `18` | VSPI SCK |
+| **RC522 RFID** | `MISO` | `19` | VSPI MISO |
+| **RC522 RFID** | `MOSI` | `23` | VSPI MOSI |
+| **RC522 RFID** | `SDA (SS)` | `5` | Chip select |
+| **RC522 RFID** | `RST` | `22` | Reset |
+| **4×4 Keypad** | Rows `R1..R4` | `32, 33, 14, 4` | `OUTPUT` |
+| **4×4 Keypad** | Cols `C1..C4` | `34, 35, 36, 39` | `INPUT` + 10 kΩ pull-up to 3.3V |
 
 ---
 
@@ -51,35 +52,75 @@ This document is the single source of truth shared across **Firmware (`codebase/
 
 | System State | RGB Color | Buzzer |
 | :--- | :--- | :--- |
-| **Locked (Idle)** | Off / Dim Red | Silent |
+| **Locked (Idle)** | Off | Silent |
 | **Access Granted / Unlocked** | Solid **Green** | Short double-chime |
-| **Access Denied (Bad PIN/RFID)** | Flash **Red** (2s) | 1 long buzz (800ms) |
-| **Enrollment Mode (Tap Card)** | Solid **Blue** | Short single beep on enter |
-| **Wi-Fi / MQTT Disconnected** | Blinking **Yellow** (`R+G`) | Silent |
+| **Access Denied (Bad PIN / RFID)** | Flash **Red** (2 s) | 1 long buzz (800 ms) |
+| **Enrollment Mode (Tap Card)** | Solid **Blue** | — |
+| **Wi-Fi / MQTT Disconnected** | Blinking **Yellow** | Silent |
+| **🔥 Fire Alert (Flame Sensor)** | Blinking **Red** rapidly | 3-pulse burst every 1 s |
 
 ---
 
 ## 4. MQTT Topics & JSON Payloads (AWS IoT Core)
 
-Base prefix: `devices/BEC039-Capstone-Thing-Alsonado`
+Base prefix: `devices/<THING_NAME>`
 
 | Direction | Topic | Retain | Payload Example | Purpose |
 | :--- | :--- | :---: | :--- | :--- |
-| ESP32 → App | `.../data` | Yes | `{"state":"UNLOCKED","method":"RFID","user":"Cliff","uid":"A1B2C3D4"}` | Current lock state & granted access event |
-| ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"KEYPAD","detail":"WRONG_PIN"}` | Security alerts (invalid PIN / unknown card) |
-| ESP32 → App | `.../enroll/result` | No | `{"status":"CAPTURED","uid":"A1B2C3D4"}` | Reports tapped RFID UID during Enrollment Mode |
-| App → ESP32 | `.../commands` | No | `{"command":"unlock","source":"APP","actor":"admin@example.com"}` | `lock`, `unlock`, or `enroll` commands |
-| App → ESP32 | `.../users` | **Yes** | `{"users":[{"userId":"uuid","name":"Cliff","pin":"1234","rfidUid":"A1B2C3D4"}]}` | Full `allowed_users` sync retained by AWS IoT Core |
+| ESP32 → App | `.../data` | Yes | `{"state":"UNLOCKED","method":"RFID","user":"Cliff"}` | Lock state changes |
+| ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"KEYPAD","detail":"WRONG_PIN"}` | Security alerts |
+| ESP32 → App | `.../alerts` | No | `{"event":"FIRE_ALERT","method":"FLAME_SENSOR","detail":"Fire detected — door unlocked for evacuation"}` | 🔥 Fire alert |
+| ESP32 → App | `.../alerts` | No | `{"event":"FIRE_CLEARED","method":"FLAME_SENSOR","detail":"No fire detected — door will auto-relock"}` | 🔥 Fire cleared |
+| ESP32 → App | `.../enroll/result` | No | `{"status":"CAPTURED","uid":"A1B2C3D4"}` | RFID UID captured in Enrollment Mode |
+| ESP32 → App | `.../telemetry` | Yes | `{"temperatureC":27.4,"humidity":61.0}` | DHT room reading, every 30 s |
+| ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"RFID","detail":"METHOD_DISABLED"}` | Credential type turned off by access mode |
+| App → ESP32 | `.../commands` | No | `{"command":"unlock","source":"APP","actor":"admin@example.com"}` | `lock` / `unlock` / `enroll` |
+| App → ESP32 | `.../users` | **Yes** | `{"users":[{"userId":"uuid","name":"Cliff","pin":"1234","rfidUid":"A1B2C3D4"}]}` | AllowedUsers sync |
+| App → ESP32 | `.../config` | **Yes** | `{"accessMode":"BOTH"}` | `RFID_ONLY` / `KEYPAD_ONLY` / `BOTH` (either one opens the door) |
 
 ---
 
-## 5. End-to-End "Add User + Card Enrollment" Flow
+## 5. Fire Alert Behaviour (Firmware Logic)
+
+The flame sensor uses a **falling-edge interrupt** on GPIO 15. The ISR only wakes a dedicated FreeRTOS task (`fireTask`, priority 3, above `loop()`), which moves the servo. The door therefore opens even while `loop()` is blocked reconnecting to Wi-Fi/MQTT, and even before the first connection at boot. MQTT publishing stays in `loop()` (PubSubClient is not thread-safe), so fire events are sent as soon as MQTT is available.
+
+1. **Flame sensor DO goes LOW** (interrupt; still LOW after a 50 ms glitch check):
+   - Servo immediately moves to **UNLOCKED (90°)** — evacuation route.
+   - RGB LED flashes **Red** rapidly (250 ms period).
+   - Buzzer fires a 3-pulse burst every second.
+   - App `lock` command is **rejected** while fire is active.
+   - Auto-relock timer is **disabled**.
+   - Publishes `FIRE_ALERT` to `.../alerts` and `UNLOCKED` (method `FLAME_SENSOR`) to `.../data`.
+2. **Flame sensor DO stays HIGH for 5 s** (fire cleared — a flickering flame does not count as cleared):
+   - Blinking and buzzer stop.
+   - LED returns to **Green** (door still open).
+   - Auto-relock re-enabled — door will re-lock 10 seconds after the clear.
+   - Publishes `FIRE_CLEARED` to `.../alerts`.
+
+> [!CAUTION]
+> App `lock` commands are intentionally blocked while `fireAlertActive = true` in firmware. Only clearing the fire (or a hardware reset) allows locking again.
+
+---
+
+## 6. Supabase Table Summary
+
+| Table | Key Columns | Purpose |
+| :--- | :--- | :--- |
+| `allowed_users` | `id`, `name`, `pin`, `rfid_uid` | Authorized RFID/PIN users |
+| `device_state` | `device_id`, `state`, `last_method`, `last_user`, `temperature_c`, `humidity`, `env_updated_at` | Current lock state + latest room reading |
+| `device_settings` | `device_id`, `access_mode`, `updated_by` | Which credentials can open the door |
+| `access_logs` | `device_id`, `event`, `method`, `user`, `detail` | All access and alert history |
+| `fire_alerts` | `device_id`, `detected_at`, `cleared_at`, `acknowledged_at` | Active and historical fire events |
+
+---
+
+## 7. End-to-End "Add User + Card Enrollment" Flow
 
 1. Admin opens **Add User** in the Flutter app and taps **Scan Card**.
-2. Flutter publishes `{"command":"enroll","source":"APP"}` to `.../commands` while listening on `.../enroll/result`.
-3. ESP32 enters **Enrollment Mode** (RGB LED turns **Blue**) for 30 seconds.
-4. User taps the new RFID card on the RC522 → ESP32 publishes `{"status":"CAPTURED","uid":"A1B2C3D4"}` to `.../enroll/result`.
+2. Flutter publishes `{"command":"enroll"}` to `.../commands`; listens on `.../enroll/result`.
+3. ESP32 enters **Enrollment Mode** (Blue LED) for 30 seconds.
+4. Card tapped → ESP32 publishes `{"status":"CAPTURED","uid":"A1B2C3D4"}` to `.../enroll/result`.
 5. Flutter auto-fills the **RFID UID** field.
-6. Admin enters **Name** + **4-digit PIN** and taps **Save**.
-7. Flutter inserts the row into Supabase `allowed_users` (PostgreSQL) and publishes the updated `users` array (`retain = true`) to `.../users`.
-8. ESP32 immediately receives the updated list over MQTT and persists it to NVS flash.
+6. Admin enters **Name** + **4-digit PIN** → taps **Save**.
+7. Flutter `INSERT`s into Supabase `allowed_users` and publishes the updated list (`retain = true`) to `.../users`.
+8. ESP32 receives the updated list and persists it to NVS.

@@ -4,7 +4,7 @@
     {
       "Effect": "Allow",
       "Action": "iot:Connect",
-      "Resource": "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:client/BEC039-Capstone-App-Client*"
+      "Resource": "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:client/<YOUR_APP_CLIENT_ID>*"
     },
     {
       "Effect": "Allow",
@@ -13,19 +13,20 @@
         "iot:RetainPublish"
       ],
       "Resource": [
-        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/BEC039-Capstone-Thing-Alsonado/commands",
-        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/BEC039-Capstone-Thing-Alsonado/users"
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/<YOUR_THING_NAME>/commands",
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/<YOUR_THING_NAME>/users",
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/<YOUR_THING_NAME>/config"
       ]
     },
     {
       "Effect": "Allow",
       "Action": "iot:Subscribe",
-      "Resource": "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topicfilter/devices/BEC039-Capstone-Thing-Alsonado/*"
+      "Resource": "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topicfilter/devices/<YOUR_THING_NAME>/*"
     },
     {
       "Effect": "Allow",
       "Action": "iot:Receive",
-      "Resource": "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/BEC039-Capstone-Thing-Alsonado/*"
+      "Resource": "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/<YOUR_THING_NAME>/*"
     }
   ]
 }

@@ -42,7 +42,7 @@ Capstone smart door lock system using an **ESP32 DevKit C V4**, **Flutter** comp
 
 ## App & Database Rules (`app/` & `supabase/`)
 - Keep Supabase table/column names in `snake_case` matching `supabase/schema.sql` (`allowed_users`, `device_state`, `access_logs`, `rfid_uid`, `device_id`, `last_method`, `last_user`).
-- Any mutation to `allowed_users` in Flutter (`addUser`, `deleteUser`) must immediately publish the full `users` array to `devices/BEC039-Capstone-Thing-Alsonado/users` with `retain: true`.
+- Any mutation to `allowed_users` in Flutter (`addUser`, `deleteUser`) must immediately publish the full `users` array to `devices/<THING_NAME>/users` with `retain: true`.
 
 ---
 

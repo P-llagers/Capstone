@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../config/app_config.dart';
 import '../models/access_user.dart';
+import '../models/device_settings.dart';
 import '../models/lock_status.dart';
 import '../services/mqtt_service.dart';
 import '../services/supabase_service.dart';
@@ -59,10 +60,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
         detail: (p['uid'] ?? '').toString(),
       );
     } else if (event.topic == AppConfig.alertsTopic) {
+      final alertEvent = (p['event'] ?? 'ACCESS_DENIED').toString();
+      final isFireEvent = alertEvent == AppConfig.fireAlertEvent ||
+          alertEvent == AppConfig.fireClearedEvent;
       await _supabase.recordAlert(
-        event: (p['event'] ?? 'ACCESS_DENIED').toString(),
+        event: alertEvent,
         method: (p['method'] ?? 'UNKNOWN').toString(),
         detail: (p['detail'] ?? '').toString(),
+        user: isFireEvent ? 'System' : 'Unauthorized',
+      );
+      if (alertEvent == AppConfig.fireAlertEvent) {
+        await _supabase.openFireAlert();
+      } else if (alertEvent == AppConfig.fireClearedEvent) {
+        await _supabase.clearFireAlert();
+      }
+    } else if (event.topic == AppConfig.telemetryTopic) {
+      final temperature = (p['temperatureC'] as num?)?.toDouble();
+      final humidity = (p['humidity'] as num?)?.toDouble();
+      if (temperature != null && humidity != null) {
+        await _supabase.recordTelemetry(
+          temperatureC: temperature,
+          humidity: humidity,
+        );
+      }
+    }
+  }
+
+  // Same pattern as allowed_users: write Supabase, then publish (retained)
+  // so the ESP32 picks it up now and on every reconnect.
+  Future<void> _setAccessMode(AccessMode mode) async {
+    try {
+      await _supabase.setAccessMode(mode);
+      _mqtt.publishAccessMode(mode);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not change access mode: $e')),
       );
     }
   }
@@ -140,6 +173,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 child: Text('AWS IoT Core notice: $_mqttError'),
               ),
             ),
+          StreamBuilder<FireAlert?>(
+            stream: _supabase.watchLatestFireAlert(),
+            builder: (context, snapshot) {
+              final alert = snapshot.data;
+              if (alert == null || !alert.isActive) {
+                return const SizedBox.shrink();
+              }
+              return Card(
+                color: Colors.red.shade100,
+                child: ListTile(
+                  leading: const Icon(Icons.local_fire_department,
+                      color: Colors.red, size: 36),
+                  title: const Text('FIRE DETECTED — door unlocked'),
+                  subtitle: Text(alert.isAcknowledged
+                      ? 'Acknowledged by ${alert.acknowledgedBy ?? 'admin'}'
+                      : 'Detected at ${alert.detectedAt}'),
+                  trailing: alert.isAcknowledged
+                      ? null
+                      : TextButton(
+                          onPressed: () =>
+                              _supabase.acknowledgeFireAlert(alert.id),
+                          child: const Text('Acknowledge'),
+                        ),
+                ),
+              );
+            },
+          ),
           StreamBuilder<LockStatus>(
             stream: _supabase.watchDeviceState(),
             builder: (context, snapshot) {
@@ -165,6 +225,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         Text(
                           'Last activity: ${status.lastUser} (${status.lastMethod ?? '-'})',
                         ),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.thermostat, size: 20),
+                          const SizedBox(width: 4),
+                          Text(
+                            status.temperatureC == null
+                                ? 'Room: no reading yet'
+                                : 'Room: ${status.temperatureC!.toStringAsFixed(1)} °C'
+                                    ' · ${status.humidity?.toStringAsFixed(0) ?? '-'} % RH',
+                          ),
+                        ],
+                      ),
+                      if (status.envUpdatedAt != null)
+                        Text(
+                          'Updated ${TimeOfDay.fromDateTime(status.envUpdatedAt!.toLocal()).format(context)}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
                       const SizedBox(height: 16),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -189,6 +268,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ],
                   ),
                 ),
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+          Text('Door Access Method',
+              style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          StreamBuilder<DeviceSettings>(
+            stream: _supabase.watchDeviceSettings(),
+            builder: (context, snapshot) {
+              final mode = snapshot.data?.accessMode ?? AccessMode.both;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SegmentedButton<AccessMode>(
+                    segments: [
+                      for (final m in AccessMode.values)
+                        ButtonSegment(value: m, label: Text(m.label)),
+                    ],
+                    selected: {mode},
+                    onSelectionChanged: _mqttConnected && snapshot.hasData
+                        ? (selection) => _setAccessMode(selection.first)
+                        : null,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    switch (mode) {
+                      AccessMode.rfidOnly => 'Only RFID cards unlock the door.',
+                      AccessMode.keypadOnly =>
+                        'Only keypad PINs unlock the door.',
+                      AccessMode.both =>
+                        'RFID cards or keypad PINs unlock the door.',
+                    },
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
               );
             },
           ),

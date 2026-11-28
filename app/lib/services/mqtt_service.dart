@@ -8,6 +8,7 @@ import 'package:mqtt_client/mqtt_server_client.dart';
 
 import '../config/app_config.dart';
 import '../models/access_user.dart';
+import '../models/device_settings.dart';
 
 class MqttEvent {
   final String topic;
@@ -63,6 +64,7 @@ class MqttService {
     client.subscribe(AppConfig.dataTopic, MqttQos.atLeastOnce);
     client.subscribe(AppConfig.alertsTopic, MqttQos.atLeastOnce);
     client.subscribe(AppConfig.enrollResultTopic, MqttQos.atLeastOnce);
+    client.subscribe(AppConfig.telemetryTopic, MqttQos.atLeastOnce);
 
     client.updates?.listen((messages) {
       for (final msg in messages) {
@@ -97,6 +99,15 @@ class MqttService {
     _publishJson(
       AppConfig.usersTopic,
       {'users': users.map((u) => u.toMqttJson()).toList()},
+      retain: true,
+    );
+  }
+
+  /// Retained so the ESP32 receives the current mode on every boot/reconnect.
+  void publishAccessMode(AccessMode mode) {
+    _publishJson(
+      AppConfig.configTopic,
+      {'accessMode': mode.wireValue},
       retain: true,
     );
   }

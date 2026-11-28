@@ -8,7 +8,10 @@ const char WIFI_PASSWORD[] = "YOUR_WIFI_PASSWORD";
 
 const char AWS_IOT_ENDPOINT[] = "YOUR_ENDPOINT-ats.iot.us-west-2.amazonaws.com";
 
-#define AWS_IOT_CLIENT_ID "BEC039-Capstone-Thing-Alsonado"
+// Must match the Thing name in AWS IoT Core. Used as the MQTT client ID and
+// in every topic (devices/<THING_NAME>/...).
+#define THING_NAME "YOUR_THING_NAME"
+#define AWS_IOT_CLIENT_ID THING_NAME
 
 // Amazon Root CA 1
 static const char AWS_CERT_CA[] PROGMEM = R"EOF(
@@ -22,11 +25,11 @@ static const char AWS_CERT_CRT[] PROGMEM = R"KEY(
 -----BEGIN CERTIFICATE-----
 PASTE_DEVICE_CERTIFICATE_HERE
 -----END CERTIFICATE-----
-)EOF";
+)KEY";
 
 // Device Private Key (from AWS IoT Core - NEVER commit to Git)
 static const char AWS_CERT_PRIVATE[] PROGMEM = R"KEY(
 -----BEGIN RSA PRIVATE KEY-----
 PASTE_PRIVATE_KEY_HERE
 -----END RSA PRIVATE KEY-----
-)EOF";
+)KEY";

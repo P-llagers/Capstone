@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config/app_config.dart';
 import '../models/access_user.dart';
+import '../models/device_settings.dart';
 import '../models/lock_status.dart';
 
 class SupabaseService {
@@ -40,11 +41,20 @@ class SupabaseService {
     required String pin,
     required String rfidUid,
   }) async {
-    await _client.from('allowed_users').insert({
-      'name': name,
-      'pin': pin,
-      'rfid_uid': rfidUid,
-    });
+    try {
+      await _client.from('allowed_users').insert({
+        'name': name,
+        'pin': pin,
+        'rfid_uid': rfidUid,
+      });
+    } on PostgrestException catch (e) {
+      // 23505 = unique_violation (allowed_users_pin_idx / allowed_users_rfid_uid_idx)
+      if (e.code == '23505') {
+        throw Exception(
+            'That PIN or RFID card is already assigned to another user.');
+      }
+      rethrow;
+    }
     return fetchUsers();
   }
 
@@ -99,13 +109,94 @@ class SupabaseService {
     required String event,
     required String method,
     required String detail,
+    String user = 'Unauthorized',
   }) async {
     await _client.from('access_logs').insert({
       'device_id': AppConfig.thingName,
       'event': event,
       'method': method,
-      'user': 'Unauthorized',
+      'user': user,
       'detail': detail,
     });
+  }
+
+  // ─── Fire alerts ──────────────────────────────────────────────────────────
+
+  /// Opens a fire_alerts row for this device. If one is already active (e.g.
+  /// another app instance recorded the same MQTT alert), this is a no-op.
+  Future<void> openFireAlert() async {
+    try {
+      await _client.from('fire_alerts').insert({
+        'device_id': AppConfig.thingName,
+        'detected_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    } on PostgrestException catch (e) {
+      // 23505 = fire_alerts_one_active_idx: an active alert already exists
+      if (e.code != '23505') rethrow;
+    }
+  }
+
+  /// Marks this device's active fire alert as cleared.
+  Future<void> clearFireAlert() async {
+    await _client
+        .from('fire_alerts')
+        .update({'cleared_at': DateTime.now().toUtc().toIso8601String()})
+        .eq('device_id', AppConfig.thingName)
+        .isFilter('cleared_at', null);
+  }
+
+  /// Records that the signed-in admin has seen the alert.
+  Future<void> acknowledgeFireAlert(int alertId) async {
+    await _client.from('fire_alerts').update({
+      'acknowledged_at': DateTime.now().toUtc().toIso8601String(),
+      'acknowledged_by': currentUser?.email,
+    }).eq('id', alertId);
+  }
+
+  /// Emits the most recent fire alert for this device (null if none).
+  Stream<FireAlert?> watchLatestFireAlert() {
+    return _client
+        .from('fire_alerts')
+        .stream(primaryKey: ['id'])
+        .eq('device_id', AppConfig.thingName)
+        .order('detected_at', ascending: false)
+        .limit(1)
+        .map((rows) => rows.isEmpty ? null : FireAlert.fromMap(rows.first));
+  }
+
+  // ─── Device settings & room temperature ───────────────────────────────────
+
+  Stream<DeviceSettings> watchDeviceSettings() {
+    return _client
+        .from('device_settings')
+        .stream(primaryKey: ['device_id'])
+        .eq('device_id', AppConfig.thingName)
+        .map((rows) => rows.isNotEmpty
+            ? DeviceSettings.fromMap(rows.first)
+            : const DeviceSettings(accessMode: AccessMode.both));
+  }
+
+  Future<void> setAccessMode(AccessMode mode) async {
+    await _client.from('device_settings').upsert({
+      'device_id': AppConfig.thingName,
+      'access_mode': mode.wireValue,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+      'updated_by': currentUser?.email,
+    }, onConflict: 'device_id');
+  }
+
+  /// Stores the latest DHT reading without touching the lock-state columns.
+  Future<void> recordTelemetry({
+    required double temperatureC,
+    required double humidity,
+  }) async {
+    // Upsert so the row is created if it doesn't exist yet; on conflict only
+    // these columns are updated, so the lock state is left alone.
+    await _client.from('device_state').upsert({
+      'device_id': AppConfig.thingName,
+      'temperature_c': temperatureC,
+      'humidity': humidity,
+      'env_updated_at': DateTime.now().toUtc().toIso8601String(),
+    }, onConflict: 'device_id');
   }
 }
