@@ -5,11 +5,11 @@ This project uses **only AWS IoT Core** on the AWS side (no Lambda, no DynamoDB,
 | Item | Name |
 | :--- | :--- |
 | Region | `us-west-2` (Oregon) |
-| Thing (ESP32) | `Capstone-DoorLock` |
-| Device policy | `Capstone-DoorLock-Device-Policy` → [`iot_core/device_policy.json`](iot_core/device_policy.json) |
-| App MQTT client ID | `Capstone-DoorLock-App` (the app appends `-NNNN` per session) |
-| App policy | `Capstone-DoorLock-App-Policy` → [`iot_core/app_policy.json`](iot_core/app_policy.json) |
-| Topic prefix | `devices/Capstone-DoorLock/` |
+| Thing (ESP32) | `Capstone-Device` |
+| Device policy | `Capstone-Device-Policy` → [`iot_core/device_policy.json`](iot_core/device_policy.json) |
+| App MQTT client ID | `Capstone-App` (the app appends `-NNNN` per session) |
+| App policy | `Capstone-App-Policy` → [`iot_core/app_policy.json`](iot_core/app_policy.json) |
+| Topic prefix | `devices/Capstone-Device/` |
 
 What each side may do (enforced by the two policies):
 
@@ -33,17 +33,17 @@ What each side may do (enforced by the two policies):
 
 **IoT Core → Security → Policies → Create policy**
 
-1. Name: `Capstone-DoorLock-Device-Policy`. Switch the policy document to **JSON**, paste `iot_core/device_policy.json` (with your account ID), **Create**.
-2. Repeat with name `Capstone-DoorLock-App-Policy` and `iot_core/app_policy.json`.
+1. Name: `Capstone-Device-Policy`. Switch the policy document to **JSON**, paste `iot_core/device_policy.json` (with your account ID), **Create**.
+2. Repeat with name `Capstone-App-Policy` and `iot_core/app_policy.json`.
 
 ## 2. Create the Thing + ESP32 certificate
 
 **IoT Core → Manage → All devices → Things → Create things**
 
 1. **Create single thing** → Next.
-2. Thing name: `Capstone-DoorLock`. Device Shadow: **No shadow**. Next.
+2. Thing name: `Capstone-Device`. Device Shadow: **No shadow**. Next.
 3. Device certificate: **Auto-generate a new certificate (recommended)**. Next.
-4. Attach policy: tick **`Capstone-DoorLock-Device-Policy`**. **Create thing**.
+4. Attach policy: tick **`Capstone-Device-Policy`**. **Create thing**.
 5. The download dialog appears **once**. Download all of:
    - Device certificate (`…-certificate.pem.crt`)
    - Private key (`…-private.pem.key`) — **cannot be downloaded again later**
@@ -57,7 +57,7 @@ What each side may do (enforced by the two policies):
 
 1. **Auto-generate new certificate**, status **Active**. **Create**.
 2. Download the device certificate and private key (again, the key is shown only once).
-3. Open the new certificate → **Policies** tab → **Attach policies** → tick **`Capstone-DoorLock-App-Policy`** → **Attach**.
+3. Open the new certificate → **Policies** tab → **Attach policies** → tick **`Capstone-App-Policy`** → **Attach**.
 
 The app certificate does not need its own Thing.
 
@@ -68,7 +68,7 @@ Edit `codebase/secrets.h` (gitignored — never commit it). Start from `codebase
 ```cpp
 const char AWS_IOT_ENDPOINT[] = "<device data endpoint from step 0>";
 
-#define THING_NAME "Capstone-DoorLock"
+#define THING_NAME "Capstone-Device"
 #define AWS_IOT_CLIENT_ID THING_NAME
 ```
 
@@ -101,15 +101,15 @@ flutter run \
   --dart-define=SUPABASE_ANON_KEY=<your Supabase anon key>
 ```
 
-`THING_NAME` and `MQTT_CLIENT_ID` already default to `Capstone-DoorLock` / `Capstone-DoorLock-App`.
+`THING_NAME` and `MQTT_CLIENT_ID` already default to `Capstone-Device` / `Capstone-App`.
 
 ## 6. Test with the MQTT test client
 
 **IoT Core → Test → MQTT test client** (this uses your console login, not the policies above).
 
-1. **Subscribe** to `devices/Capstone-DoorLock/#`.
+1. **Subscribe** to `devices/Capstone-Device/#`.
 2. Power the ESP32. Within a few seconds you should see `.../data` → `{"state":"LOCKED","method":"STARTUP",...}` and, after ~2 s, `.../telemetry`.
-3. **Publish** to `devices/Capstone-DoorLock/commands`: `{"command":"unlock","source":"APP","actor":"console"}`. The servo should open and relock 10 s later.
+3. **Publish** to `devices/Capstone-Device/commands`: `{"command":"unlock","source":"APP","actor":"console"}`. The servo should open and relock 10 s later.
 4. **Manage → Retained messages** should list `.../data` and `.../telemetry` (and `.../users` / `.../config` once the app has published them).
 
 If the ESP32 log shows `MQTT code: 5` (not authorized) or the connection drops right after connecting: check that the policy is attached to the certificate, the certificate is **Active**, the account ID in the policy is correct, and `THING_NAME` matches exactly (case-sensitive).

@@ -18,13 +18,13 @@ class AppConfig {
   static const int awsIotPort = 8883;
   static const String mqttClientId = String.fromEnvironment(
     'MQTT_CLIENT_ID',
-    defaultValue: 'Capstone-DoorLock-App',
+    defaultValue: 'Capstone-App',
   );
   // Must match the ESP32's THING_NAME (codebase/secrets.h). Also used as
   // device_id in Supabase.
   static const String thingName = String.fromEnvironment(
     'THING_NAME',
-    defaultValue: 'Capstone-DoorLock',
+    defaultValue: 'Capstone-Device',
   );
 
   static const String topicPrefix = 'devices/$thingName';

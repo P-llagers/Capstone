@@ -10,7 +10,7 @@ const char AWS_IOT_ENDPOINT[] = "YOUR_ENDPOINT-ats.iot.us-west-2.amazonaws.com";
 
 // Must match the Thing name in AWS IoT Core. Used as the MQTT client ID and
 // in every topic (devices/<THING_NAME>/...).
-#define THING_NAME "Capstone-DoorLock"
+#define THING_NAME "Capstone-Device"
 #define AWS_IOT_CLIENT_ID THING_NAME
 
 // Amazon Root CA 1
