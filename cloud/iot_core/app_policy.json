@@ -4,7 +4,7 @@
     {
       "Effect": "Allow",
       "Action": "iot:Connect",
-      "Resource": "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:client/<YOUR_APP_CLIENT_ID>*"
+      "Resource": "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:client/Capstone-DoorLock-App*"
     },
     {
       "Effect": "Allow",
@@ -13,20 +13,30 @@
         "iot:RetainPublish"
       ],
       "Resource": [
-        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/<YOUR_THING_NAME>/commands",
-        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/<YOUR_THING_NAME>/users",
-        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/<YOUR_THING_NAME>/config"
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/Capstone-DoorLock/commands",
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/Capstone-DoorLock/users",
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/Capstone-DoorLock/config"
       ]
     },
     {
       "Effect": "Allow",
       "Action": "iot:Subscribe",
-      "Resource": "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topicfilter/devices/<YOUR_THING_NAME>/*"
+      "Resource": [
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topicfilter/devices/Capstone-DoorLock/data",
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topicfilter/devices/Capstone-DoorLock/alerts",
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topicfilter/devices/Capstone-DoorLock/enroll/result",
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topicfilter/devices/Capstone-DoorLock/telemetry"
+      ]
     },
     {
       "Effect": "Allow",
       "Action": "iot:Receive",
-      "Resource": "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/<YOUR_THING_NAME>/*"
+      "Resource": [
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/Capstone-DoorLock/data",
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/Capstone-DoorLock/alerts",
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/Capstone-DoorLock/enroll/result",
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/Capstone-DoorLock/telemetry"
+      ]
     }
   ]
 }

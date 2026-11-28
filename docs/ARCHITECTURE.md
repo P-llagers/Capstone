@@ -7,8 +7,9 @@ This document is the single source of truth shared across **Firmware (`codebase/
 ## 1. Zero-Lambda Integration Design
 
 * **AWS IoT Core (MQTT over TLS, port `8883`):** Handles all real-time messaging between the ESP32 and the Flutter mobile/desktop app using X.509 certificates.
-  * **ESP32 Thing:** `<THING_NAME>` — set once in `codebase/secrets.h` (`THING_NAME`), the app (`--dart-define=THING_NAME=...`) and `cloud/iot_core/app_policy.json`. Also used as `device_id` in Supabase.
-  * **Flutter App Client:** `<APP_CLIENT_ID>` (2nd certificate, see `cloud/iot_core/app_policy.json`; `--dart-define=MQTT_CLIENT_ID=...`).
+  * **ESP32 Thing:** `Capstone-DoorLock` (`THING_NAME`) — set once in `codebase/secrets.h` (`THING_NAME`), the app (`--dart-define=THING_NAME=...`) and `cloud/iot_core/app_policy.json`. Also used as `device_id` in Supabase.
+  * **Flutter App Client:** `Capstone-DoorLock-App` (2nd certificate, see `cloud/iot_core/app_policy.json`; `--dart-define=MQTT_CLIENT_ID=...`).
+  * **Setup guide:** [cloud/README.md](../cloud/README.md) (Thing, certificates, policies — no Rules needed).
 * **Supabase (PostgreSQL + Auth + Realtime):**
   * `Supabase Auth`: Admin login in the Flutter app.
   * `PostgreSQL` (`allowed_users`, `device_state`, `device_settings`, `access_logs`, `fire_alerts`): Relational SQL with RLS and Realtime streams.
@@ -63,7 +64,7 @@ This document is the single source of truth shared across **Firmware (`codebase/
 
 ## 4. MQTT Topics & JSON Payloads (AWS IoT Core)
 
-Base prefix: `devices/<THING_NAME>`
+Base prefix: `devices/Capstone-DoorLock`
 
 | Direction | Topic | Retain | Payload Example | Purpose |
 | :--- | :--- | :---: | :--- | :--- |
