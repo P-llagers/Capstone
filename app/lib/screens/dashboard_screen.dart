@@ -170,7 +170,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               color: Colors.amber.shade100,
               child: Padding(
                 padding: const EdgeInsets.all(12),
-                child: Text('AWS IoT Core notice: $_mqttError'),
+                child: Text('${AppConfig.brokerLabel} notice: $_mqttError'),
               ),
             ),
           StreamBuilder<FireAlert?>(

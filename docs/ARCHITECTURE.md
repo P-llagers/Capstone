@@ -1,4 +1,4 @@
-# System Architecture & Team Contract (AWS IoT Core + Supabase)
+# System Architecture & Team Contract (MQTT + Supabase)
 
 This document is the single source of truth shared across **Firmware (`codebase/`)**, **App (`app/`)**, **AWS IoT Core (`cloud/`)**, and **Supabase (`supabase/`)**.
 
@@ -6,7 +6,12 @@ This document is the single source of truth shared across **Firmware (`codebase/
 
 ## 1. Zero-Lambda Integration Design
 
-* **AWS IoT Core (MQTT over TLS, port `8883`):** Handles all real-time messaging between the ESP32 and the Flutter mobile/desktop app using X.509 certificates.
+* **MQTT broker (choose one, same topics & payloads):**
+  * **Local Mosquitto (default for testing):** plain TCP port `1883`, no certificates. Runs on the laptop; the laptop, phone and ESP32 join the same local hotspot (2.4 GHz). With Windows Mobile Hotspot the laptop is always `192.168.137.1`.
+    * Firmware: `MOSQUITTO_HOST` / `MOSQUITTO_PORT` in `codebase/secrets.h`, build `env:esp32dev`.
+    * App: `--dart-define=MOSQUITTO_HOST=...` (default `192.168.137.1`).
+  * **AWS IoT Core (optional):** described below. Firmware `env:esp32dev-aws`, app `--dart-define=MQTT_BROKER=aws`.
+* **AWS IoT Core (optional; MQTT over TLS, port `8883`):** Handles all real-time messaging between the ESP32 and the Flutter mobile/desktop app using X.509 certificates.
   * **ESP32 Thing:** `Capstone-Device` (`THING_NAME`) — set once in `codebase/secrets.h` (`THING_NAME`), the app (`--dart-define=THING_NAME=...`) and `cloud/iot_core/app_policy.json`. Also used as `device_id` in Supabase.
   * **Flutter App Client:** `Capstone-App` (2nd certificate, see `cloud/iot_core/app_policy.json`; `--dart-define=MQTT_CLIENT_ID=...`).
   * **Setup guide:** [cloud/README.md](../cloud/README.md) (Thing, certificates, policies — no Rules needed).
@@ -62,7 +67,7 @@ This document is the single source of truth shared across **Firmware (`codebase/
 
 ---
 
-## 4. MQTT Topics & JSON Payloads (AWS IoT Core)
+## 4. MQTT Topics & JSON Payloads (Mosquitto or AWS IoT Core)
 
 Base prefix: `devices/Capstone-Device`
 

@@ -10,6 +10,29 @@ class AppConfig {
     defaultValue: 'YOUR_SUPABASE_ANON_KEY',
   );
 
+  // MQTT broker selection: 'mosquitto' (local dev, plain TCP 1883) or 'aws'
+  // (AWS IoT Core, mutual TLS 8883). Topics and payloads are identical.
+  // Pass --dart-define=MQTT_BROKER=aws to switch.
+  static const String mqttBroker = String.fromEnvironment(
+    'MQTT_BROKER',
+    defaultValue: 'mosquitto',
+  );
+  static bool get useAws => mqttBroker == 'aws';
+
+  // Local Mosquitto on the laptop. 192.168.137.1 = laptop running Windows
+  // Mobile Hotspot (fixed IP). On a phone hotspot, pass the laptop's IP.
+  // Android emulator → use 10.0.2.2 to reach the host machine.
+  static const String mosquittoHost = String.fromEnvironment(
+    'MOSQUITTO_HOST',
+    defaultValue: '192.168.137.1',
+  );
+  static const int mosquittoPort =
+      int.fromEnvironment('MOSQUITTO_PORT', defaultValue: 1883);
+
+  static String get brokerHost => useAws ? awsIotEndpoint : mosquittoHost;
+  static int get brokerPort => useAws ? awsIotPort : mosquittoPort;
+  static String get brokerLabel => useAws ? 'AWS IoT Core' : 'Mosquitto';
+
   // AWS IoT Core (replace or pass via --dart-define)
   static const String awsIotEndpoint = String.fromEnvironment(
     'AWS_IOT_ENDPOINT',

@@ -6,6 +6,14 @@
 const char WIFI_SSID[] = "YOUR_24GHZ_WIFI_SSID";
 const char WIFI_PASSWORD[] = "YOUR_WIFI_PASSWORD";
 
+// ─── Local Mosquitto broker (default build: env:esp32dev) ────────────────────
+// IP of the laptop running Mosquitto. If the laptop hosts the Windows Mobile
+// Hotspot, it is always 192.168.137.1. On a phone hotspot, use the laptop's
+// IP from `ipconfig` (it can change between sessions).
+const char MOSQUITTO_HOST[] = "192.168.137.1";
+const int  MOSQUITTO_PORT   = 1883;
+
+// ─── AWS IoT Core (optional build: env:esp32dev-aws) ────────────────────────
 const char AWS_IOT_ENDPOINT[] = "YOUR_ENDPOINT-ats.iot.us-west-2.amazonaws.com";
 
 // Must match the Thing name in AWS IoT Core. Used as the MQTT client ID and

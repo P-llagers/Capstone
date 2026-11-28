@@ -1,9 +1,12 @@
 # AGENTS.md — Project Guide for Coding Assistants
 
 ## Project Overview
-Capstone smart door lock system using an **ESP32 DevKit C V4**, **Flutter** companion app, **AWS IoT Core** (MQTT over TLS port `8883`), and **Supabase** (PostgreSQL, Auth, Realtime).
+Capstone smart door lock system using an **ESP32 DevKit C V4**, **Flutter** companion app, an **MQTT broker**, and **Supabase** (PostgreSQL, Auth, Realtime).
 
-- **AWS Scope Constraint:** Only **AWS IoT Core** is used in AWS (do **not** introduce AWS Lambda, DynamoDB, API Gateway, or Cognito).
+- **MQTT Broker:** **Local Mosquitto** (plain TCP `1883`, laptop on a local hotspot) is the default for testing. **AWS IoT Core** (MQTT over TLS `8883`) is optional, selected by build flag / `--dart-define`. Topics and payloads must stay identical for both.
+  - Firmware: `pio run` (Mosquitto, `env:esp32dev`) or `pio run -e esp32dev-aws` (`USE_AWS_IOT=1`).
+  - App: default Mosquitto; `--dart-define=MQTT_BROKER=aws` for AWS.
+- **AWS Scope Constraint (when AWS is used):** Only **AWS IoT Core** is used in AWS (do **not** introduce AWS Lambda, DynamoDB, API Gateway, or Cognito).
 - **Database & Auth:** **Supabase** (`supabase/schema.sql`, `supabase_flutter`).
 - **Source of Truth:** Always check [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing GPIO pins, MQTT topics, JSON payloads, or SQL columns.
 
@@ -35,7 +38,7 @@ Capstone smart door lock system using an **ESP32 DevKit C V4**, **Flutter** comp
   - `GPIO 34, 35, 36, 39` are input-only with **no internal pull-ups** (used for keypad columns with external 10 kΩ pull-ups to 3.3V).
   - Never use `GPIO 6–11` (SPI flash) or `GPIO 12` (boot strapping).
   - RC522 RFID is **3.3V only**; SG90 Servo uses **external 5V + common GND**.
-- **Single TLS Rule:** Keep only **one** `WiFiClientSecure` connection (AWS IoT Core MQTT). Do not open a second simultaneous HTTPS client on the ESP32; receive `allowed_users` updates over MQTT (`.../users` retained message) and cache in `Preferences` (NVS).
+- **Single TLS Rule:** Keep only **one** MQTT network client (`WiFiClient` for Mosquitto, or `WiFiClientSecure` for AWS IoT Core). Do not open a second simultaneous HTTPS client on the ESP32; receive `allowed_users` updates over MQTT (`.../users` retained message) and cache in `Preferences` (NVS).
 - **Non-blocking Loop:** Avoid long `delay()` calls in `loop()` so `client.loop()`, keypad scanning, RFID polling, button debouncing, and the 10-second auto-relock timer remain responsive.
 
 ---

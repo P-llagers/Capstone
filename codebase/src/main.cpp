@@ -1,7 +1,6 @@
 #include <Arduino.h>
 
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <ESP32Servo.h>
 #include <ArduinoJson.h>
@@ -9,11 +8,34 @@
 #include <DHT.h>
 #include "secrets.h"
 
+// ─── MQTT Broker Selection ────────────────────────────────────────────────────
+// USE_AWS_IOT=0 (default, env:esp32dev):     local Mosquitto, plain TCP 1883.
+// USE_AWS_IOT=1 (env:esp32dev-aws):          AWS IoT Core, mutual TLS 8883.
+// Topics and payloads are identical either way.
+#ifndef USE_AWS_IOT
+#define USE_AWS_IOT 0
+#endif
+
+#if USE_AWS_IOT
+#include <WiFiClientSecure.h>
+#define BROKER_HOST  AWS_IOT_ENDPOINT
+#define BROKER_PORT  8883
+#define BROKER_LABEL "AWS IoT Core"
+#else
+#include <WiFiClient.h>
+#define BROKER_HOST  MOSQUITTO_HOST
+#define BROKER_PORT  MOSQUITTO_PORT
+#define BROKER_LABEL "Mosquitto"
+#endif
+
 // ─── MQTT Topics ──────────────────────────────────────────────────────────────
 // All topics are devices/<THING_NAME>/... — set THING_NAME once in secrets.h.
 // Older secrets.h files without THING_NAME fall back to AWS_IOT_CLIENT_ID.
 #ifndef THING_NAME
 #define THING_NAME AWS_IOT_CLIENT_ID
+#endif
+#ifndef MQTT_CLIENT_ID
+#define MQTT_CLIENT_ID THING_NAME
 #endif
 #define TOPIC_PREFIX    "devices/" THING_NAME
 #define TOPIC_DATA      TOPIC_PREFIX "/data"
@@ -67,7 +89,11 @@ enum AccessMode { ACCESS_BOTH, ACCESS_RFID_ONLY, ACCESS_KEYPAD_ONLY };
 AccessMode accessMode = ACCESS_BOTH;
 
 // ─── Globals ──────────────────────────────────────────────────────────────────
-WiFiClientSecure  net;
+#if USE_AWS_IOT
+WiFiClientSecure  net;   // the single TLS connection (AWS IoT Core)
+#else
+WiFiClient        net;   // plain TCP to local Mosquitto
+#endif
 PubSubClient      client(net);
 Servo             smartLockServo;
 Preferences       prefs;
@@ -76,7 +102,7 @@ SemaphoreHandle_t lockMutex      = nullptr;  // guards servo + currentLockState
 TaskHandle_t      fireTaskHandle = nullptr;
 
 // ─── Forward Declarations ─────────────────────────────────────────────────────
-void connectToAWS();
+void connectToMqtt();
 void messageHandler(char* topic, byte* payload, unsigned int length);
 
 // ─── RGB LED Helpers ──────────────────────────────────────────────────────────
@@ -415,7 +441,7 @@ void messageHandler(char* topic, byte* payload, unsigned int length) {
   }
 }
 
-// ─── Wi-Fi / AWS ─────────────────────────────────────────────────────────────
+// ─── Wi-Fi / MQTT ────────────────────────────────────────────────────────────
 void connectToWiFi() {
   Serial.print("[WiFi] Connecting");
   WiFi.mode(WIFI_STA);
@@ -428,25 +454,28 @@ void connectToWiFi() {
   Serial.printf("\n[WiFi] Connected | IP: %s\n", WiFi.localIP().toString().c_str());
 }
 
-void connectToAWS() {
+void connectToMqtt() {
+#if USE_AWS_IOT
   net.setCACert(AWS_CERT_CA);
   net.setCertificate(AWS_CERT_CRT);
   net.setPrivateKey(AWS_CERT_PRIVATE);
+#endif
 
-  client.setServer(AWS_IOT_ENDPOINT, 8883);
+  client.setServer(BROKER_HOST, BROKER_PORT);
   client.setCallback(messageHandler);
   client.setBufferSize(2048);  // larger buffer for AllowedUsers JSON
 
-  Serial.println("[AWS] Connecting to IoT Core...");
-  while (!client.connect(AWS_IOT_CLIENT_ID)) {
-    Serial.printf("[AWS] MQTT code: %d | Retry in 2 s...\n", client.state());
+  Serial.printf("[MQTT] Connecting to %s at %s:%d...\n",
+                BROKER_LABEL, BROKER_HOST, BROKER_PORT);
+  while (!client.connect(MQTT_CLIENT_ID)) {
+    Serial.printf("[MQTT] code: %d | Retry in 2 s...\n", client.state());
     ledYellow(); delay(1000); ledOff(); delay(1000);
   }
 
   client.subscribe(TOPIC_COMMANDS);
   client.subscribe(TOPIC_USERS);
   client.subscribe(TOPIC_CONFIG);
-  Serial.println("[AWS] Connected to IoT Core.");
+  Serial.printf("[MQTT] Connected to %s.\n", BROKER_LABEL);
 }
 
 // ─── Setup ───────────────────────────────────────────────────────────────────
@@ -484,7 +513,7 @@ void setup() {
   loadAccessMode();
 
   connectToWiFi();
-  connectToAWS();
+  connectToMqtt();
 
   // Publish initial locked state (retained), unless a fire already opened the door
   if (!fireAlertActive) lock("STARTUP", "System");
@@ -498,7 +527,7 @@ void loop() {
   if (!client.connected()) {
     Serial.println("[MQTT] Disconnected — reconnecting...");
     ledYellow();
-    connectToAWS();
+    connectToMqtt();
   }
 
   client.loop();
