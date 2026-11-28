@@ -1,0 +1,39 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Firmware & App secrets / certificates (NEVER commit real credentials)
+codebase/secrets.h
+firmware/secrets.h
+**/secrets.h
+**/*.pem.key
+**/*.pem.crt
+**/*.key
+**/*.crt
+!**/AmazonRootCA*.pem
+app/assets/certs/*.pem
+!app/assets/certs/AmazonRootCA1.pem
+
+# PlatformIO
+.pio/
+**/.pio/
+
+# Flutter / Dart
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.packages
+app/build/
+app/**/*.iml
+app/.env
+
+# Supabase local / Misc
+supabase/.temp/
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+.env
+*.zip

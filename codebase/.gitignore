@@ -1,0 +1,10 @@
+.pio/
+.vscode/
+include/
+lib/
+test/
+
+# Keep Wi-Fi passwords and AWS private keys out of Git
+secrets.h
+src/certificates/*.pem.key
+src/certificates/*.pem.crt

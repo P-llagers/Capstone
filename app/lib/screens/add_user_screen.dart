@@ -1,0 +1,159 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+
+import '../config/app_config.dart';
+import '../services/mqtt_service.dart';
+import '../services/supabase_service.dart';
+
+class AddUserScreen extends StatefulWidget {
+  final SupabaseService supabase;
+  final MqttService mqtt;
+
+  const AddUserScreen({
+    super.key,
+    required this.supabase,
+    required this.mqtt,
+  });
+
+  @override
+  State<AddUserScreen> createState() => _AddUserScreenState();
+}
+
+class _AddUserScreenState extends State<AddUserScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _nameController = TextEditingController();
+  final _pinController = TextEditingController();
+  final _uidController = TextEditingController();
+
+  StreamSubscription<MqttEvent>? _enrollSub;
+  bool _saving = false;
+  bool _waitingForTap = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _enrollSub = widget.mqtt.events
+        .where((e) => e.topic == AppConfig.enrollResultTopic)
+        .listen((event) {
+      final uid = event.payload['uid']?.toString();
+      if (uid != null && uid.isNotEmpty && mounted) {
+        setState(() {
+          _uidController.text = uid.toUpperCase();
+          _waitingForTap = false;
+        });
+      }
+    });
+  }
+
+  void _scanRfidCard() {
+    try {
+      setState(() => _waitingForTap = true);
+      widget.mqtt.sendCommand(
+        'enroll',
+        actor: widget.supabase.currentUser?.email,
+      );
+    } catch (e) {
+      setState(() => _waitingForTap = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not start enrollment: $e')),
+      );
+    }
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _saving = true);
+    try {
+      final updatedUsers = await widget.supabase.addUser(
+        name: _nameController.text.trim(),
+        pin: _pinController.text.trim(),
+        rfidUid: _uidController.text.trim().toUpperCase(),
+      );
+      if (widget.mqtt.isConnected) {
+        widget.mqtt.publishAllowedUsers(updatedUsers);
+      }
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not save user: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _enrollSub?.cancel();
+    _nameController.dispose();
+    _pinController.dispose();
+    _uidController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Add Authorized User')),
+      body: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            children: [
+              TextFormField(
+                controller: _nameController,
+                decoration: const InputDecoration(
+                  labelText: 'Full Name',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (v) =>
+                    (v == null || v.trim().isEmpty) ? 'Enter a name' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _pinController,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                decoration: const InputDecoration(
+                  labelText: '4-Digit Keypad PIN',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (v) => (v == null || !RegExp(r'^\d{4}$').hasMatch(v))
+                    ? 'Enter a 4-digit PIN'
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _uidController,
+                      decoration: const InputDecoration(
+                        labelText: 'RFID Card UID (e.g. A1B2C3D4)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonalIcon(
+                    onPressed: _waitingForTap ? null : _scanRfidCard,
+                    icon: const Icon(Icons.nfc),
+                    label: Text(_waitingForTap ? 'Tap Card...' : 'Scan Card'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              FilledButton(
+                onPressed: _saving ? null : _submit,
+                child: Text(_saving ? 'Saving...' : 'Save & Sync to Door Lock'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
