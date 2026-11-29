@@ -24,8 +24,7 @@
       "Resource": [
         "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topicfilter/devices/Capstone-Device/data",
         "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topicfilter/devices/Capstone-Device/alerts",
-        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topicfilter/devices/Capstone-Device/enroll/result",
-        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topicfilter/devices/Capstone-Device/telemetry"
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topicfilter/devices/Capstone-Device/enroll/result"
       ]
     },
     {
@@ -34,8 +33,7 @@
       "Resource": [
         "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/Capstone-Device/data",
         "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/Capstone-Device/alerts",
-        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/Capstone-Device/enroll/result",
-        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/Capstone-Device/telemetry"
+        "arn:aws:iot:us-west-2:<YOUR_AWS_ACCOUNT_ID>:topic/devices/Capstone-Device/enroll/result"
       ]
     }
   ]

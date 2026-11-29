@@ -21,6 +21,12 @@ void main() {
       });
     });
 
+    test('normalizeUid matches the ESP32 format', () {
+      expect(normalizeUid('de ad:be-ef'), 'DEADBEEF');
+      expect(normalizeUid('A1B2C3D4'), 'A1B2C3D4');
+      expect(normalizeUid(''), '');
+    });
+
     test('tolerates missing columns', () {
       final user = AccessUser.fromMap({});
       expect(user.userId, '');
@@ -52,21 +58,14 @@ void main() {
         'state': 'unlocked',
         'last_method': 'RFID',
         'last_user': 'Alice',
-        'temperature_c': 27,
-        'humidity': 61.5,
-        'env_updated_at': '2026-11-28T10:00:00Z',
       });
       expect(s.isUnlocked, isTrue);
-      expect(s.temperatureC, 27.0);
-      expect(s.humidity, 61.5);
-      expect(s.envUpdatedAt, DateTime.utc(2026, 11, 28, 10));
     });
 
     test('defaults to UNKNOWN and locked', () {
       final s = LockStatus.fromMap({});
       expect(s.state, 'UNKNOWN');
       expect(s.isUnlocked, isFalse);
-      expect(s.envUpdatedAt, isNull);
     });
   });
 

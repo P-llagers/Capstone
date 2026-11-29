@@ -1,3 +1,8 @@
+/// "a1 b2:c3-d4" → "A1B2C3D4". Same rule as the ESP32's normalizeUid(), so a
+/// typed UID matches what the card reader reports.
+String normalizeUid(String raw) =>
+    raw.toUpperCase().replaceAll(RegExp(r'[^0-9A-F]'), '');
+
 class AccessUser {
   final String userId;
   final String name;

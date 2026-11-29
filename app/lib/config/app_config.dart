@@ -1,4 +1,6 @@
-/// Supabase and AWS IoT Core configuration for the Flutter companion app.
+import 'package:flutter/foundation.dart' show kIsWeb;
+
+/// Supabase and MQTT broker configuration for the Flutter companion app.
 class AppConfig {
   // Supabase (replace or pass via --dart-define)
   static const String supabaseUrl = String.fromEnvironment(
@@ -19,18 +21,26 @@ class AppConfig {
   );
   static bool get useAws => mqttBroker == 'aws';
 
-  // Local Mosquitto on the laptop. 192.168.137.1 = laptop running Windows
-  // Mobile Hotspot (fixed IP). On a phone hotspot, pass the laptop's IP.
-  // Android emulator → use 10.0.2.2 to reach the host machine.
-  static const String mosquittoHost = String.fromEnvironment(
-    'MOSQUITTO_HOST',
-    defaultValue: '192.168.137.1',
-  );
+  // Local Mosquitto on the laptop. Default host:
+  //  - Chrome (Flutter Web) on the same laptop → localhost
+  //  - phone/desktop → 192.168.137.1 (laptop running Windows Mobile Hotspot)
+  // Override with --dart-define=MOSQUITTO_HOST=<laptop IP> (phone hotspot or
+  // home Wi-Fi). Android emulator → 10.0.2.2 reaches the host machine.
+  static const String _mosquittoHostOverride =
+      String.fromEnvironment('MOSQUITTO_HOST');
+  static String get mosquittoHost => _mosquittoHostOverride.isNotEmpty
+      ? _mosquittoHostOverride
+      : (kIsWeb ? 'localhost' : '192.168.137.1');
   static const int mosquittoPort =
       int.fromEnvironment('MOSQUITTO_PORT', defaultValue: 1883);
+  // MQTT over WebSockets, used by Flutter Web (browsers can't do raw TCP).
+  static const int mosquittoWsPort =
+      int.fromEnvironment('MOSQUITTO_WS_PORT', defaultValue: 9001);
 
   static String get brokerHost => useAws ? awsIotEndpoint : mosquittoHost;
-  static int get brokerPort => useAws ? awsIotPort : mosquittoPort;
+  static int get brokerPort => useAws
+      ? awsIotPort
+      : (kIsWeb ? mosquittoWsPort : mosquittoPort);
   static String get brokerLabel => useAws ? 'AWS IoT Core' : 'Mosquitto';
 
   // AWS IoT Core (replace or pass via --dart-define)
@@ -57,7 +67,6 @@ class AppConfig {
   static const String commandsTopic = '$topicPrefix/commands';
   static const String usersTopic = '$topicPrefix/users';
   static const String configTopic = '$topicPrefix/config';
-  static const String telemetryTopic = '$topicPrefix/telemetry';
 
   // Fire alert events (arrive on alertsTopic, event field = "FIRE_ALERT" or "FIRE_CLEARED")
   static const String fireAlertEvent   = 'FIRE_ALERT';

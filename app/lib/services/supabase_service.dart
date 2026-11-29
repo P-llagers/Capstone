@@ -164,7 +164,7 @@ class SupabaseService {
         .map((rows) => rows.isEmpty ? null : FireAlert.fromMap(rows.first));
   }
 
-  // ─── Device settings & room temperature ───────────────────────────────────
+  // ─── Device settings ─────────────────────────────────────────────────────
 
   Stream<DeviceSettings> watchDeviceSettings() {
     return _client
@@ -182,21 +182,6 @@ class SupabaseService {
       'access_mode': mode.wireValue,
       'updated_at': DateTime.now().toUtc().toIso8601String(),
       'updated_by': currentUser?.email,
-    }, onConflict: 'device_id');
-  }
-
-  /// Stores the latest DHT reading without touching the lock-state columns.
-  Future<void> recordTelemetry({
-    required double temperatureC,
-    required double humidity,
-  }) async {
-    // Upsert so the row is created if it doesn't exist yet; on conflict only
-    // these columns are updated, so the lock state is left alone.
-    await _client.from('device_state').upsert({
-      'device_id': AppConfig.thingName,
-      'temperature_c': temperatureC,
-      'humidity': humidity,
-      'env_updated_at': DateTime.now().toUtc().toIso8601String(),
     }, onConflict: 'device_id');
   }
 }

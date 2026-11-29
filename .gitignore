@@ -28,6 +28,7 @@ app/.packages
 app/build/
 app/**/*.iml
 app/.env
+app/env.json
 
 # Supabase local / Misc
 supabase/.temp/

@@ -1,14 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:mqtt_client/mqtt_client.dart';
-import 'package:mqtt_client/mqtt_server_client.dart';
 
 import '../config/app_config.dart';
 import '../models/access_user.dart';
 import '../models/device_settings.dart';
+import 'mqtt_client_factory.dart';
 
 class MqttEvent {
   final String topic;
@@ -17,7 +15,7 @@ class MqttEvent {
 }
 
 class MqttService {
-  MqttServerClient? _client;
+  MqttClient? _client;
   final _eventsController = StreamController<MqttEvent>.broadcast();
   final _connectionController = StreamController<bool>.broadcast();
 
@@ -31,31 +29,12 @@ class MqttService {
 
     final clientId =
         '${AppConfig.mqttClientId}-${DateTime.now().millisecondsSinceEpoch % 10000}';
-    final client = MqttServerClient.withPort(
-      AppConfig.brokerHost,
-      clientId,
-      AppConfig.brokerPort,
-    );
+    final client = await createMqttClient(clientId);
 
     client.keepAlivePeriod = 30;
     client.autoReconnect = true;
     client.onConnected = () => _connectionController.add(true);
     client.onDisconnected = () => _connectionController.add(false);
-
-    if (AppConfig.useAws) {
-      final caBytes = await rootBundle.load(AppConfig.rootCaAsset);
-      final certBytes = await rootBundle.load(AppConfig.clientCertAsset);
-      final keyBytes = await rootBundle.load(AppConfig.privateKeyAsset);
-
-      final ctx = SecurityContext(withTrustedRoots: false);
-      ctx.setTrustedCertificatesBytes(caBytes.buffer.asUint8List());
-      ctx.useCertificateChainBytes(certBytes.buffer.asUint8List());
-      ctx.usePrivateKeyBytes(keyBytes.buffer.asUint8List());
-      client.secure = true;
-      client.securityContext = ctx;
-    } else {
-      client.secure = false;
-    }
 
     client.connectionMessage = MqttConnectMessage()
         .withClientIdentifier(clientId)
@@ -68,7 +47,6 @@ class MqttService {
     client.subscribe(AppConfig.dataTopic, MqttQos.atLeastOnce);
     client.subscribe(AppConfig.alertsTopic, MqttQos.atLeastOnce);
     client.subscribe(AppConfig.enrollResultTopic, MqttQos.atLeastOnce);
-    client.subscribe(AppConfig.telemetryTopic, MqttQos.atLeastOnce);
 
     client.updates?.listen((messages) {
       for (final msg in messages) {

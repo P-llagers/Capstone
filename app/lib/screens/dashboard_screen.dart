@@ -74,15 +74,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       } else if (alertEvent == AppConfig.fireClearedEvent) {
         await _supabase.clearFireAlert();
       }
-    } else if (event.topic == AppConfig.telemetryTopic) {
-      final temperature = (p['temperatureC'] as num?)?.toDouble();
-      final humidity = (p['humidity'] as num?)?.toDouble();
-      if (temperature != null && humidity != null) {
-        await _supabase.recordTelemetry(
-          temperatureC: temperature,
-          humidity: humidity,
-        );
-      }
     }
   }
 
@@ -224,25 +215,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       if (status.lastUser != null)
                         Text(
                           'Last activity: ${status.lastUser} (${status.lastMethod ?? '-'})',
-                        ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(Icons.thermostat, size: 20),
-                          const SizedBox(width: 4),
-                          Text(
-                            status.temperatureC == null
-                                ? 'Room: no reading yet'
-                                : 'Room: ${status.temperatureC!.toStringAsFixed(1)} °C'
-                                    ' · ${status.humidity?.toStringAsFixed(0) ?? '-'} % RH',
-                          ),
-                        ],
-                      ),
-                      if (status.envUpdatedAt != null)
-                        Text(
-                          'Updated ${TimeOfDay.fromDateTime(status.envUpdatedAt!.toLocal()).format(context)}',
-                          style: Theme.of(context).textTheme.bodySmall,
                         ),
                       const SizedBox(height: 16),
                       Row(

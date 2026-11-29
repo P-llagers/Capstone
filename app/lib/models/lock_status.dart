@@ -28,17 +28,11 @@ class LockStatus {
   final String state;
   final String? lastMethod;
   final String? lastUser;
-  final double? temperatureC;
-  final double? humidity;
-  final DateTime? envUpdatedAt;
 
   const LockStatus({
     required this.state,
     this.lastMethod,
     this.lastUser,
-    this.temperatureC,
-    this.humidity,
-    this.envUpdatedAt,
   });
 
   bool get isUnlocked => state.toUpperCase() == 'UNLOCKED';
@@ -48,9 +42,6 @@ class LockStatus {
       state: (map['state'] ?? 'UNKNOWN').toString(),
       lastMethod: map['last_method']?.toString(),
       lastUser: map['last_user']?.toString(),
-      temperatureC: (map['temperature_c'] as num?)?.toDouble(),
-      humidity: (map['humidity'] as num?)?.toDouble(),
-      envUpdatedAt: DateTime.tryParse(map['env_updated_at']?.toString() ?? ''),
     );
   }
 }

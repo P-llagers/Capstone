@@ -29,11 +29,7 @@ create table if not exists public.device_state (
               check (state in ('LOCKED', 'UNLOCKED', 'FIRE_ALERT', 'UNKNOWN')),
   last_method text,
   last_user   text,
-  updated_at  timestamptz not null default now(),
-  -- Latest DHT room reading (from .../telemetry); updated separately from the lock state
-  temperature_c  real,
-  humidity       real,
-  env_updated_at timestamptz
+  updated_at  timestamptz not null default now()
 );
 
 -- No seed row: device_id is the AWS IoT Thing name, and the app upserts this

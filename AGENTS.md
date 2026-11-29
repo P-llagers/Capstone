@@ -14,7 +14,8 @@ Capstone smart door lock system using an **ESP32 DevKit C V4**, **Flutter** comp
 
 ## Repository Layout
 - `codebase/` — PlatformIO ESP32 firmware (`src/main.cpp`, `platformio.ini`, `secrets.example.h`).
-- `app/` — Flutter companion app (Android / iOS / Desktop; direct TLS `8883` MQTT does not work on Flutter Web).
+- `app/` — Flutter companion app (Android / iOS / Windows / Web). Web uses Mosquitto over WebSockets (`9001`); AWS TLS `8883` does not work on Flutter Web.
+- `broker/` — Local Mosquitto config (`mosquitto.conf`: `1883` MQTT for ESP32/native app, `9001` WebSockets for Chrome).
 - `cloud/` — AWS IoT Core policies (`cloud/iot_core/device_policy.json`, `cloud/iot_core/app_policy.json`) and setup guide. Thing: `Capstone-Device`, region `us-west-2`.
 - `supabase/` — PostgreSQL tables, RLS policies, Realtime publication (`supabase/schema.sql`).
 - `docs/` — Shared hardware pinout and protocol contracts.

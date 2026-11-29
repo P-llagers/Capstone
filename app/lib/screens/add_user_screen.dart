@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../config/app_config.dart';
+import '../models/access_user.dart';
 import '../services/mqtt_service.dart';
 import '../services/supabase_service.dart';
 
@@ -26,8 +27,13 @@ class _AddUserScreenState extends State<AddUserScreen> {
   final _uidController = TextEditingController();
 
   StreamSubscription<MqttEvent>? _enrollSub;
+  Timer? _enrollTimeout;
   bool _saving = false;
   bool _waitingForTap = false;
+
+  // The ESP32 waits 30 s; allow a little extra in case its TIMEOUT reply is lost
+  // (e.g. the ESP32 is offline and never replies at all).
+  static const _enrollWait = Duration(seconds: 35);
 
   @override
   void initState() {
@@ -35,14 +41,26 @@ class _AddUserScreenState extends State<AddUserScreen> {
     _enrollSub = widget.mqtt.events
         .where((e) => e.topic == AppConfig.enrollResultTopic)
         .listen((event) {
+      if (!mounted || !_waitingForTap) return;
+      final status = event.payload['status']?.toString();
       final uid = event.payload['uid']?.toString();
-      if (uid != null && uid.isNotEmpty && mounted) {
-        setState(() {
-          _uidController.text = uid.toUpperCase();
-          _waitingForTap = false;
-        });
+      if (status == 'CAPTURED' && uid != null && uid.isNotEmpty) {
+        _stopWaiting();
+        _uidController.text = normalizeUid(uid);
+      } else if (status == 'TIMEOUT') {
+        _stopWaiting(message: 'No card tapped within 30 s. Try again.');
       }
     });
+  }
+
+  void _stopWaiting({String? message}) {
+    _enrollTimeout?.cancel();
+    if (!mounted) return;
+    setState(() => _waitingForTap = false);
+    if (message != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   void _scanRfidCard() {
@@ -52,11 +70,12 @@ class _AddUserScreenState extends State<AddUserScreen> {
         'enroll',
         actor: widget.supabase.currentUser?.email,
       );
+      _enrollTimeout?.cancel();
+      _enrollTimeout = Timer(_enrollWait, () {
+        _stopWaiting(message: 'No reply from the door lock. Is it online?');
+      });
     } catch (e) {
-      setState(() => _waitingForTap = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not start enrollment: $e')),
-      );
+      _stopWaiting(message: 'Could not start enrollment: $e');
     }
   }
 
@@ -67,7 +86,7 @@ class _AddUserScreenState extends State<AddUserScreen> {
       final updatedUsers = await widget.supabase.addUser(
         name: _nameController.text.trim(),
         pin: _pinController.text.trim(),
-        rfidUid: _uidController.text.trim().toUpperCase(),
+        rfidUid: normalizeUid(_uidController.text),
       );
       if (widget.mqtt.isConnected) {
         widget.mqtt.publishAllowedUsers(updatedUsers);
@@ -87,6 +106,7 @@ class _AddUserScreenState extends State<AddUserScreen> {
   @override
   void dispose() {
     _enrollSub?.cancel();
+    _enrollTimeout?.cancel();
     _nameController.dispose();
     _pinController.dispose();
     _uidController.dispose();

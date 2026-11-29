@@ -5,7 +5,9 @@
 #include <ESP32Servo.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
-#include <DHT.h>
+#include <SPI.h>
+#include <MFRC522.h>
+#include <vector>
 #include "secrets.h"
 
 // ─── MQTT Broker Selection ────────────────────────────────────────────────────
@@ -44,7 +46,6 @@
 #define TOPIC_USERS     TOPIC_PREFIX "/users"
 #define TOPIC_ENROLL    TOPIC_PREFIX "/enroll/result"
 #define TOPIC_CONFIG    TOPIC_PREFIX "/config"
-#define TOPIC_TELEMETRY TOPIC_PREFIX "/telemetry"
 
 // ─── Hardware Pins ────────────────────────────────────────────────────────────
 // (refer to docs/ARCHITECTURE.md for full pinout)
@@ -55,9 +56,18 @@ const int LED_R_PIN   = 25;  // RGB LED — Red
 const int LED_G_PIN   = 26;  // RGB LED — Green
 const int LED_B_PIN   = 27;  // RGB LED — Blue
 const int FLAME_PIN   = 15;  // Flame sensor DO (active-LOW, HIGH = no fire) — interrupt
-const int DHT_PIN     = 21;  // DHT data (10 kΩ pull-up to 3.3V if using a bare sensor)
+const int RFID_SS_PIN  = 5;  // RC522 SDA/SS (VSPI: SCK 18, MISO 19, MOSI 23)
+const int RFID_RST_PIN = 22; // RC522 RST
 
-#define DHT_TYPE DHT11       // change to DHT22 if using a DHT22 / AM2302
+// 4x4 membrane keypad. Columns are input-only pins with external 10 kΩ pull-ups.
+const int KEYPAD_ROW_PINS[4] = {32, 33, 14, 4};
+const int KEYPAD_COL_PINS[4] = {34, 35, 36, 39};
+const char KEYPAD_KEYS[4][4] = {
+    {'1', '2', '3', 'A'},
+    {'4', '5', '6', 'B'},
+    {'7', '8', '9', 'C'},
+    {'*', '0', '#', 'D'},
+};
 
 // ─── Servo Positions ──────────────────────────────────────────────────────────
 const int SERVO_LOCKED   = 0;
@@ -70,8 +80,11 @@ const unsigned long FIRE_CONFIRM_MS  = 50;       // flame must still read LOW af
 const unsigned long FIRE_CLEAR_MS    = 5000UL;   // flame must be gone this long before the alert clears
 const unsigned long FIRE_POLL_MS     = 200;      // backup poll in case an interrupt edge was missed
 const unsigned long FIRE_TICK_MS     = 20;       // fire LED/buzzer pattern resolution
-const unsigned long DHT_INTERVAL_MS  = 30000UL;  // publish room temperature every 30 s
-const unsigned long DHT_RETRY_MS     = 5000UL;   // retry sooner after a failed read
+const unsigned long ENROLL_TIMEOUT_MS = 30000UL; // enrollment mode waits 30 s for a card
+const unsigned long RFID_REPEAT_MS   = 2000UL;   // ignore the same card held on the reader
+const unsigned long KEYPAD_DEBOUNCE_MS = 30;
+const unsigned long PIN_IDLE_MS      = 10000UL;  // clear a half-typed PIN after 10 s idle
+const size_t        PIN_LENGTH       = 4;        // app enforces 4-digit PINs
 
 // ─── State ────────────────────────────────────────────────────────────────────
 enum LockState { LOCKED, UNLOCKED };
@@ -88,6 +101,19 @@ volatile bool pendingFireClearPublish  = false;
 enum AccessMode { ACCESS_BOTH, ACCESS_RFID_ONLY, ACCESS_KEYPAD_ONLY };
 AccessMode accessMode = ACCESS_BOTH;
 
+// Allowed users, synced from the app via the retained .../users message and
+// cached in NVS, so RFID/keypad still work after a reboot without the broker.
+struct AllowedUser {
+  String name;
+  String pin;
+  String rfidUid;  // normalised: uppercase hex, no spaces/colons
+};
+std::vector<AllowedUser> allowedUsers;
+
+// Enrollment mode (app "Scan Card"): next card tap is reported, not checked.
+bool          enrollActive = false;
+unsigned long enrollUntil  = 0;
+
 // ─── Globals ──────────────────────────────────────────────────────────────────
 #if USE_AWS_IOT
 WiFiClientSecure  net;   // the single TLS connection (AWS IoT Core)
@@ -97,7 +123,7 @@ WiFiClient        net;   // plain TCP to local Mosquitto
 PubSubClient      client(net);
 Servo             smartLockServo;
 Preferences       prefs;
-DHT               dht(DHT_PIN, DHT_TYPE);
+MFRC522           rfid(RFID_SS_PIN, RFID_RST_PIN);
 SemaphoreHandle_t lockMutex      = nullptr;  // guards servo + currentLockState
 TaskHandle_t      fireTaskHandle = nullptr;
 
@@ -339,29 +365,6 @@ void publishPendingFireEvents() {
   }
 }
 
-// ─── Room Temperature (DHT) ───────────────────────────────────────────────────
-void readAndPublishDht() {
-  static unsigned long nextAt = 2000;  // DHT needs ~2 s after power-up
-  if ((long)(millis() - nextAt) < 0) return;
-
-  const float humidity    = dht.readHumidity();
-  const float temperature = dht.readTemperature();  // °C
-  if (isnan(humidity) || isnan(temperature)) {
-    Serial.println("[DHT] Read failed — check wiring / DHT_TYPE.");
-    nextAt = millis() + DHT_RETRY_MS;
-    return;
-  }
-  nextAt = millis() + DHT_INTERVAL_MS;
-
-  JsonDocument doc;
-  doc["temperatureC"] = serialized(String(temperature, 1));
-  doc["humidity"]     = serialized(String(humidity, 1));
-  char buf[96];
-  serializeJson(doc, buf);
-  client.publish(TOPIC_TELEMETRY, buf, /*retain=*/true);
-  Serial.printf("[DHT] %.1f C  %.1f %%RH\n", temperature, humidity);
-}
-
 // ─── Button (Local Override) ──────────────────────────────────────────────────
 void readButton() {
   static int           lastRaw    = HIGH;
@@ -382,6 +385,197 @@ void readButton() {
   }
 }
 
+// ─── Allowed Users (.../users sync + NVS cache) ───────────────────────────────
+// "a1 b2:c3-d4" → "A1B2C3D4", so app-typed and card-read UIDs compare equal.
+String normalizeUid(const char* raw) {
+  String out;
+  for (const char* p = raw; p && *p; p++) {
+    if (isxdigit((unsigned char)*p)) out += (char)toupper((unsigned char)*p);
+  }
+  return out;
+}
+
+// Parses {"users":[{"name","pin","rfidUid"},...]} into allowedUsers.
+bool parseUsersJson(const char* json, size_t len) {
+  JsonDocument doc;
+  if (deserializeJson(doc, json, len)) return false;
+  JsonArray arr = doc["users"].as<JsonArray>();
+  if (arr.isNull()) return false;
+
+  allowedUsers.clear();
+  for (JsonObject u : arr) {
+    AllowedUser user;
+    user.name    = (const char*)(u["name"] | "User");
+    user.pin     = (const char*)(u["pin"] | "");
+    user.rfidUid = normalizeUid(u["rfidUid"] | "");
+    allowedUsers.push_back(user);
+  }
+  return true;
+}
+
+void loadAllowedUsers() {
+  prefs.begin("users", /*readOnly=*/true);
+  String json = prefs.getString("json", "");
+  prefs.end();
+  if (json.length() && parseUsersJson(json.c_str(), json.length())) {
+    Serial.printf("[USERS] Loaded %u user(s) from NVS.\n", (unsigned)allowedUsers.size());
+  } else {
+    Serial.println("[USERS] No cached users yet — add users from the app.");
+  }
+}
+
+void handleUsersMessage(const byte* payload, unsigned int length) {
+  if (!parseUsersJson((const char*)payload, length)) {
+    Serial.println("[USERS] Ignored — invalid users JSON.");
+    return;
+  }
+  // Retained message arrives on every reconnect: only write flash if changed.
+  String json((const char*)payload, length);
+  prefs.begin("users", /*readOnly=*/false);
+  if (prefs.getString("json", "") != json) prefs.putString("json", json);
+  prefs.end();
+  Serial.printf("[USERS] Synced %u user(s).\n", (unsigned)allowedUsers.size());
+}
+
+const AllowedUser* findUserByUid(const String& uid) {
+  for (auto& u : allowedUsers) if (u.rfidUid.length() && u.rfidUid == uid) return &u;
+  return nullptr;
+}
+
+const AllowedUser* findUserByPin(const String& pin) {
+  for (auto& u : allowedUsers) if (u.pin.length() && u.pin == pin) return &u;
+  return nullptr;
+}
+
+// ─── Enrollment Mode (app "Scan Card") ───────────────────────────────────────
+void publishEnrollResult(const char* status, const String& uid) {
+  JsonDocument doc;
+  doc["status"] = status;
+  if (uid.length()) doc["uid"] = uid;
+  char buf[96];
+  serializeJson(doc, buf);
+  client.publish(TOPIC_ENROLL, buf);
+}
+
+void startEnrollment() {
+  enrollActive = true;
+  enrollUntil  = millis() + ENROLL_TIMEOUT_MS;
+  ledBlue();
+  Serial.println("[ENROLL] Enrollment mode — tap a card within 30 s.");
+}
+
+void endEnrollment() {
+  enrollActive = false;
+  if (currentLockState == UNLOCKED) ledGreen(); else ledOff();
+}
+
+void checkEnrollmentTimeout() {
+  if (enrollActive && (long)(millis() - enrollUntil) >= 0) {
+    publishEnrollResult("TIMEOUT", "");
+    Serial.println("[ENROLL] Timed out — no card tapped.");
+    endEnrollment();
+  }
+}
+
+// ─── RFID (RC522) ────────────────────────────────────────────────────────────
+void readRfid() {
+  static String        lastUid;
+  static unsigned long lastAt = 0;
+
+  if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) return;
+
+  char hex[3];
+  String uid;
+  for (byte i = 0; i < rfid.uid.size; i++) {
+    snprintf(hex, sizeof(hex), "%02X", rfid.uid.uidByte[i]);
+    uid += hex;
+  }
+  rfid.PICC_HaltA();
+  rfid.PCD_StopCrypto1();
+
+  // Same card still on the reader → ignore until it's been away a moment
+  if (uid == lastUid && millis() - lastAt < RFID_REPEAT_MS) { lastAt = millis(); return; }
+  lastUid = uid;
+  lastAt  = millis();
+  Serial.printf("[RFID] Card UID: %s\n", uid.c_str());
+
+  if (enrollActive) {
+    publishEnrollResult("CAPTURED", uid);
+    Serial.printf("[ENROLL] Captured %s — sent to app.\n", uid.c_str());
+    buzzerChime();
+    endEnrollment();
+    return;
+  }
+
+  if (!requireAccessMethod("RFID")) return;
+  const AllowedUser* user = findUserByUid(uid);
+  if (user) unlock("RFID", user->name.c_str());
+  else      publishAccessDenied("RFID", "UNKNOWN_CARD");
+}
+
+// ─── Keypad (4x4) ────────────────────────────────────────────────────────────
+// Type the 4-digit PIN (it submits automatically, or press #). * clears.
+char scanKeypad() {
+  for (int r = 0; r < 4; r++) {
+    digitalWrite(KEYPAD_ROW_PINS[r], LOW);
+    delayMicroseconds(10);
+    for (int c = 0; c < 4; c++) {
+      if (digitalRead(KEYPAD_COL_PINS[c]) == LOW) {
+        digitalWrite(KEYPAD_ROW_PINS[r], HIGH);
+        return KEYPAD_KEYS[r][c];
+      }
+    }
+    digitalWrite(KEYPAD_ROW_PINS[r], HIGH);
+  }
+  return 0;
+}
+
+void keyClick() {
+  digitalWrite(BUZZER_PIN, HIGH); delay(25); digitalWrite(BUZZER_PIN, LOW);
+}
+
+void submitPin(String& entered) {
+  String pin = entered;
+  entered = "";
+  if (!requireAccessMethod("KEYPAD")) return;
+  const AllowedUser* user = findUserByPin(pin);
+  if (user) unlock("KEYPAD", user->name.c_str());
+  else      publishAccessDenied("KEYPAD", "WRONG_PIN");
+}
+
+void readKeypad() {
+  static char          lastRaw     = 0;
+  static char          reportedKey = 0;
+  static unsigned long rawChangedAt = 0;
+  static unsigned long lastKeyAt   = 0;
+  static String        entered;
+
+  if (entered.length() && millis() - lastKeyAt > PIN_IDLE_MS) {
+    entered = "";
+    Serial.println("[KEYPAD] PIN entry timed out — cleared.");
+  }
+
+  char k = scanKeypad();
+  if (k != lastRaw) { lastRaw = k; rawChangedAt = millis(); }
+  if (millis() - rawChangedAt < KEYPAD_DEBOUNCE_MS || k == reportedKey) return;
+  reportedKey = k;
+  if (!k) return;  // key released
+
+  lastKeyAt = millis();
+  keyClick();
+  if (k == '*') {
+    entered = "";
+    Serial.println("[KEYPAD] Cleared.");
+  } else if (k == '#') {
+    if (entered.length()) submitPin(entered);
+  } else if (isdigit((unsigned char)k)) {
+    entered += k;
+    Serial.printf("[KEYPAD] %u digit(s) entered\n", (unsigned)entered.length());  // never log the PIN
+    if (entered.length() >= PIN_LENGTH) submitPin(entered);
+  }
+  // A–D are unused
+}
+
 // ─── Auto-relock ─────────────────────────────────────────────────────────────
 void checkAutoRelock() {
   if (fireAlertActive)              return;  // never relock during a fire
@@ -399,8 +593,7 @@ void messageHandler(char* topic, byte* payload, unsigned int length) {
 
   // ── Users list sync (.../users) ──────────────────────────────────
   if (strcmp(topic, TOPIC_USERS) == 0) {
-    // TODO(Member 3): parse and persist to Preferences (NVS)
-    Serial.println("[USERS] Received updated AllowedUsers list.");
+    handleUsersMessage(payload, length);
     return;
   }
 
@@ -432,9 +625,7 @@ void messageHandler(char* topic, byte* payload, unsigned int length) {
     unlock("APP", doc["actor"] | "admin");
 
   } else if (strcmp(cmd, "enroll") == 0) {
-    // TODO(Member 3): enter enrollment mode (Blue LED, wait for RFID tap)
-    ledBlue();
-    Serial.println("[ENROLL] Enrollment mode started — tap card.");
+    startEnrollment();
 
   } else {
     Serial.printf("[WARNING] Unknown command: %s\n", cmd);
@@ -442,14 +633,46 @@ void messageHandler(char* topic, byte* payload, unsigned int length) {
 }
 
 // ─── Wi-Fi / MQTT ────────────────────────────────────────────────────────────
+const char* wifiStatusName(wl_status_t s) {
+  switch (s) {
+    case WL_NO_SSID_AVAIL:  return "SSID not found (wrong name, 5 GHz, or out of range)";
+    case WL_CONNECT_FAILED: return "connect failed (wrong password or security type)";
+    case WL_DISCONNECTED:   return "disconnected (still trying / rejected)";
+    case WL_IDLE_STATUS:    return "idle";
+    default:                return "unknown";
+  }
+}
+
+// Lists the 2.4 GHz networks the ESP32 can actually see, to spot SSID typos.
+void printVisibleNetworks() {
+  WiFi.disconnect();
+  delay(100);
+  int n = WiFi.scanNetworks();
+  Serial.printf("[WiFi] %d network(s) visible:\n", n);
+  for (int i = 0; i < n; i++) {
+    Serial.printf("[WiFi]   \"%s\"  RSSI %d dBm  ch %d  %s\n",
+                  WiFi.SSID(i).c_str(), WiFi.RSSI(i), WiFi.channel(i),
+                  WiFi.encryptionType(i) == WIFI_AUTH_WPA3_PSK ? "WPA3-only (unsupported?)" : "");
+  }
+  WiFi.scanDelete();
+}
+
 void connectToWiFi() {
-  Serial.print("[WiFi] Connecting");
+  Serial.printf("[WiFi] Connecting to \"%s\"", WIFI_SSID);
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);  // no hardcoded channel — real hardware
+  unsigned long started = millis();
   while (WiFi.status() != WL_CONNECTED) {
     ledYellow();  delay(250);
     ledOff();     delay(250);
     Serial.print(".");
+    if (millis() - started > 20000UL) {  // every 20 s: explain and retry
+      Serial.printf("\n[WiFi] Not connected: %s\n", wifiStatusName(WiFi.status()));
+      printVisibleNetworks();
+      Serial.printf("[WiFi] Retrying \"%s\"", WIFI_SSID);
+      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+      started = millis();
+    }
   }
   Serial.printf("\n[WiFi] Connected | IP: %s\n", WiFi.localIP().toString().c_str());
 }
@@ -487,7 +710,9 @@ void setup() {
 
   // GPIO init
   pinMode(BUTTON_PIN, INPUT_PULLUP);
-  pinMode(FLAME_PIN,  INPUT);           // flame sensor DO (module has its own pull-up)
+  // Internal pull-up as well as the module's own: an unplugged sensor then
+  // reads HIGH (= no fire) instead of floating LOW and faking a fire alert.
+  pinMode(FLAME_PIN,  INPUT_PULLUP);    // flame sensor DO (active-LOW)
   pinMode(LED_R_PIN,  OUTPUT);
   pinMode(LED_G_PIN,  OUTPUT);
   pinMode(LED_B_PIN,  OUTPUT);
@@ -509,8 +734,22 @@ void setup() {
                           &fireTaskHandle, 1);
   attachInterrupt(digitalPinToInterrupt(FLAME_PIN), onFlameFalling, FALLING);
 
-  dht.begin();
+  // Keypad: rows idle HIGH, columns read (external pull-ups)
+  for (int r = 0; r < 4; r++) {
+    pinMode(KEYPAD_ROW_PINS[r], OUTPUT);
+    digitalWrite(KEYPAD_ROW_PINS[r], HIGH);
+  }
+  for (int c = 0; c < 4; c++) pinMode(KEYPAD_COL_PINS[c], INPUT);
+
+  // RFID
+  SPI.begin();  // VSPI: SCK 18, MISO 19, MOSI 23
+  rfid.PCD_Init();
+  rfid.PCD_SetAntennaGain(MFRC522::RxGain_max);
+  Serial.printf("[RFID] RC522 version: 0x%02X\n",
+                rfid.PCD_ReadRegister(MFRC522::VersionReg));
+
   loadAccessMode();
+  loadAllowedUsers();
 
   connectToWiFi();
   connectToMqtt();
@@ -535,8 +774,9 @@ void loop() {
 
   if (!fireAlertActive) {
     readButton();
+    readRfid();
+    readKeypad();
+    checkEnrollmentTimeout();
     checkAutoRelock();
   }
-
-  readAndPublishDht();
 }

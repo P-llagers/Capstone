@@ -9,7 +9,8 @@ This document is the single source of truth shared across **Firmware (`codebase/
 * **MQTT broker (choose one, same topics & payloads):**
   * **Local Mosquitto (default for testing):** plain TCP port `1883`, no certificates. Runs on the laptop; the laptop, phone and ESP32 join the same local hotspot (2.4 GHz). With Windows Mobile Hotspot the laptop is always `192.168.137.1`.
     * Firmware: `MOSQUITTO_HOST` / `MOSQUITTO_PORT` in `codebase/secrets.h`, build `env:esp32dev`.
-    * App: `--dart-define=MOSQUITTO_HOST=...` (default `192.168.137.1`).
+    * App: `--dart-define=MOSQUITTO_HOST=...` (default `192.168.137.1`; `localhost` on Flutter Web).
+    * Flutter Web (Chrome) connects over **MQTT WebSockets on port `9001`**; ESP32 and native app builds use `1883`. Config: [broker/mosquitto.conf](../broker/mosquitto.conf).
   * **AWS IoT Core (optional):** described below. Firmware `env:esp32dev-aws`, app `--dart-define=MQTT_BROKER=aws`.
 * **AWS IoT Core (optional; MQTT over TLS, port `8883`):** Handles all real-time messaging between the ESP32 and the Flutter mobile/desktop app using X.509 certificates.
   * **ESP32 Thing:** `Capstone-Device` (`THING_NAME`) — set once in `codebase/secrets.h` (`THING_NAME`), the app (`--dart-define=THING_NAME=...`) and `cloud/iot_core/app_policy.json`. Also used as `device_id` in Supabase.
@@ -22,7 +23,7 @@ This document is the single source of truth shared across **Firmware (`codebase/
 * **Retained config sync:** Flutter publishes the access mode to `.../config` with `retain = true` after every change (same pattern); the ESP32 caches it in NVS.
 
 > [!NOTE]
-> Direct X.509 TLS MQTT on port `8883` works on **Android, iOS, Windows, and macOS**. It does **not** work in Flutter Web.
+> Direct X.509 TLS MQTT on port `8883` works on **Android, iOS, Windows, and macOS**. It does **not** work in Flutter Web; use Mosquitto (WebSockets `9001`) for Chrome.
 
 ---
 
@@ -39,11 +40,11 @@ This document is the single source of truth shared across **Firmware (`codebase/
 | **SG90 Servo** | `PWM` | `13` | External 5V supply, shared GND |
 | **Push Button** | `IN` | `16` | Wired to GND, `INPUT_PULLUP` |
 | **Active Buzzer** | `OUT` | `17` | 3.3V signal |
-| **RGB LED — Red** | `R` | `25` | 330Ω to GND |
-| **RGB LED — Green** | `G` | `26` | 330Ω to GND |
-| **RGB LED — Blue** | `B` | `27` | 330Ω to GND |
-| **Flame Sensor** | `DO` | `15` | Active-LOW (LOW = fire detected). Module supplies its own pull-up. **Falling-edge interrupt.** |
-| **DHT11 / DHT22** | `DATA` | `21` | Powered from 3.3V. Bare sensor needs a 10 kΩ pull-up to 3.3V (modules have one). Type set by `DHT_TYPE` in `main.cpp`. |
+| **RGB LED — Red** | `R` | `25` | 330 Ω in series (GPIO → resistor → LED pin) |
+| **RGB LED — Green** | `G` | `26` | 330 Ω in series (GPIO → resistor → LED pin) |
+| **RGB LED — Blue** | `B` | `27` | 330 Ω in series (GPIO → resistor → LED pin) |
+| **RGB LED — common** | `GND` | `GND` | Common-cathode LED (HIGH = on) |
+| **Flame Sensor** | `DO` | `15` | Active-LOW (LOW = fire detected). `INPUT_PULLUP`, so an unplugged sensor reads "no fire". **Falling-edge interrupt.** |
 | **RC522 RFID** | `SCK` | `18` | VSPI SCK |
 | **RC522 RFID** | `MISO` | `19` | VSPI MISO |
 | **RC522 RFID** | `MOSI` | `23` | VSPI MOSI |
@@ -78,7 +79,8 @@ Base prefix: `devices/Capstone-Device`
 | ESP32 → App | `.../alerts` | No | `{"event":"FIRE_ALERT","method":"FLAME_SENSOR","detail":"Fire detected — door unlocked for evacuation"}` | 🔥 Fire alert |
 | ESP32 → App | `.../alerts` | No | `{"event":"FIRE_CLEARED","method":"FLAME_SENSOR","detail":"No fire detected — door will auto-relock"}` | 🔥 Fire cleared |
 | ESP32 → App | `.../enroll/result` | No | `{"status":"CAPTURED","uid":"A1B2C3D4"}` | RFID UID captured in Enrollment Mode |
-| ESP32 → App | `.../telemetry` | Yes | `{"temperatureC":27.4,"humidity":61.0}` | DHT room reading, every 30 s |
+| ESP32 → App | `.../enroll/result` | No | `{"status":"TIMEOUT"}` | No card tapped within 30 s |
+| ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"RFID","detail":"UNKNOWN_CARD"}` | Card not in allowed users |
 | ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"RFID","detail":"METHOD_DISABLED"}` | Credential type turned off by access mode |
 | App → ESP32 | `.../commands` | No | `{"command":"unlock","source":"APP","actor":"admin@example.com"}` | `lock` / `unlock` / `enroll` |
 | App → ESP32 | `.../users` | **Yes** | `{"users":[{"userId":"uuid","name":"Cliff","pin":"1234","rfidUid":"A1B2C3D4"}]}` | AllowedUsers sync |
@@ -113,7 +115,7 @@ The flame sensor uses a **falling-edge interrupt** on GPIO 15. The ISR only wake
 | Table | Key Columns | Purpose |
 | :--- | :--- | :--- |
 | `allowed_users` | `id`, `name`, `pin`, `rfid_uid` | Authorized RFID/PIN users |
-| `device_state` | `device_id`, `state`, `last_method`, `last_user`, `temperature_c`, `humidity`, `env_updated_at` | Current lock state + latest room reading |
+| `device_state` | `device_id`, `state`, `last_method`, `last_user` | Current lock state |
 | `device_settings` | `device_id`, `access_mode`, `updated_by` | Which credentials can open the door |
 | `access_logs` | `device_id`, `event`, `method`, `user`, `detail` | All access and alert history |
 | `fire_alerts` | `device_id`, `detected_at`, `cleared_at`, `acknowledged_at` | Active and historical fire events |
@@ -130,3 +132,7 @@ The flame sensor uses a **falling-edge interrupt** on GPIO 15. The ISR only wake
 6. Admin enters **Name** + **4-digit PIN** → taps **Save**.
 7. Flutter `INSERT`s into Supabase `allowed_users` and publishes the updated list (`retain = true`) to `.../users`.
 8. ESP32 receives the updated list and persists it to NVS.
+
+**UID format:** uppercase hex, no separators (`A1B2C3D4`). The app and firmware both normalise typed UIDs (`a1 b2:c3` → `A1B2C3`).
+
+**Keypad:** type the 4-digit PIN; it submits automatically on the 4th digit (or press `#`). `*` clears. A half-typed PIN is cleared after 10 s idle. `A`–`D` are unused.

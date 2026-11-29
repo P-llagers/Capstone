@@ -15,7 +15,7 @@ What each side may do (enforced by the two policies):
 
 | Topic | ESP32 | App |
 | :--- | :--- | :--- |
-| `.../data`, `.../alerts`, `.../enroll/result`, `.../telemetry` | publish | subscribe |
+| `.../data`, `.../alerts`, `.../enroll/result` | publish | subscribe |
 | `.../commands`, `.../users`, `.../config` | subscribe | publish |
 
 **No Rules are needed.** Messages go directly between the ESP32 and the app; the app writes to Supabase. Do not add a rule that republishes `.../data` to `.../commands`.
@@ -108,9 +108,9 @@ flutter run \
 **IoT Core → Test → MQTT test client** (this uses your console login, not the policies above).
 
 1. **Subscribe** to `devices/Capstone-Device/#`.
-2. Power the ESP32. Within a few seconds you should see `.../data` → `{"state":"LOCKED","method":"STARTUP",...}` and, after ~2 s, `.../telemetry`.
+2. Power the ESP32. Within a few seconds you should see `.../data` → `{"state":"LOCKED","method":"STARTUP",...}`.
 3. **Publish** to `devices/Capstone-Device/commands`: `{"command":"unlock","source":"APP","actor":"console"}`. The servo should open and relock 10 s later.
-4. **Manage → Retained messages** should list `.../data` and `.../telemetry` (and `.../users` / `.../config` once the app has published them).
+4. **Manage → Retained messages** should list `.../data` (and `.../users` / `.../config` once the app has published them).
 
 If the ESP32 log shows `MQTT code: 5` (not authorized) or the connection drops right after connecting: check that the policy is attached to the certificate, the certificate is **Active**, the account ID in the policy is correct, and `THING_NAME` matches exactly (case-sensitive).
 

@@ -3,7 +3,8 @@
 Companion app built with **Flutter**, **Supabase** (PostgreSQL + Auth + Realtime), and **AWS IoT Core** (MQTT over TLS port `8883`).
 
 > [!NOTE]
-> Direct X.509 TLS MQTT connections on port `8883` run on **Android, iOS, Windows, and macOS**. They do not work on Flutter Web (`chrome`).
+> **Chrome (Flutter Web)** works with Mosquitto over WebSockets (port `9001`, host defaults to `localhost`): `flutter run -d chrome`.
+> AWS IoT Core (X.509 TLS on `8883`) only works on **Android, iOS, Windows, and macOS**, not on the web.
 
 ## Setup Instructions
 
@@ -18,7 +19,8 @@ Companion app built with **Flutter**, **Supabase** (PostgreSQL + Auth + Realtime
    ```
 3. Configure **Supabase**:
    - Run `../supabase/schema.sql` in the Supabase SQL Editor.
-   - Set `supabaseUrl` and `supabaseAnonKey` in `lib/config/app_config.dart` (or pass `--dart-define=SUPABASE_URL=... --dart-define=SUPABASE_ANON_KEY=...` when running).
+   - Fill in `env.json` (gitignored; copy from `env.example.json` if missing) with your **Project URL** and **publishable/anon key** from Supabase Dashboard → Project Settings → API Keys. Never use the `service_role` / secret key in the app.
+   - Pass it on every run: `flutter run -d chrome --dart-define-from-file=env.json`
 4. Copy your **AWS IoT Core** certificates into `app/assets/certs/`:
    - `AmazonRootCA1.pem` (copy from `../codebase/src/certificates/AmazonRootCA1.pem`)
    - `app-certificate.pem.crt` (from AWS IoT Core)
