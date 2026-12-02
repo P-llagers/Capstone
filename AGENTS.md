@@ -39,6 +39,7 @@ Capstone smart door lock system using an **ESP32 DevKit C V4**, **Flutter** comp
   - `GPIO 34, 35, 36, 39` are input-only with **no internal pull-ups** (used for keypad columns with external 10 kΩ pull-ups to 3.3V).
   - Never use `GPIO 6–11` (SPI flash) or `GPIO 12` (boot strapping).
   - RC522 RFID is **3.3V only**; SG90 Servo uses **external 5V + common GND**.
+  - I2C LCD uses **external 5V + common GND**, SDA `21` / SCL `22` through an I2C level shifter. RC522 `RST` is tied to 3V3 (soft reset), so GPIO 22 belongs to I2C. Only `loop()` may touch the LCD (never `fireTask`).
 - **Single TLS Rule:** Keep only **one** MQTT network client (`WiFiClient` for Mosquitto, or `WiFiClientSecure` for AWS IoT Core). Do not open a second simultaneous HTTPS client on the ESP32; receive `allowed_users` updates over MQTT (`.../users` retained message) and cache in `Preferences` (NVS).
 - **Non-blocking Loop:** Avoid long `delay()` calls in `loop()` so `client.loop()`, keypad scanning, RFID polling, button debouncing, and the 10-second auto-relock timer remain responsive.
 

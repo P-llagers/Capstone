@@ -134,8 +134,9 @@ Because the user list and the access mode are sent as retained messages, the bro
 | **SG90 micro servo** | Moves the latch between locked (0°) and unlocked (90°). |
 | **IR flame sensor module** (digital output) | Detects open flame; triggers emergency unlock. |
 | **Common-cathode RGB LED** | Visual status indicator. |
-| **Active buzzer** | Audio feedback and fire alarm. |
+| **Passive buzzer** | Audio feedback, unlock jingle and fire alarm (driven with PWM tones; set `BUZZER_PASSIVE 0` in `main.cpp` for an active buzzer). |
 | **Tactile push button** | Inside-door manual lock/unlock override. |
+| **16×2 I2C character LCD** (PCF8574 backpack) | Shows lock status, PIN entry, access results and fire alerts at the door. |
 
 ### 5.2 Firmware
 | Technology | Purpose |
@@ -147,6 +148,7 @@ Because the user list and the access mode are sent as retained messages, the bro
 | **ArduinoJson** `^7.4.3` | Parsing and building JSON payloads. |
 | **ESP32Servo** `1.2.1` | PWM servo control. |
 | **MFRC522** `^1.4.12` | RC522 RFID driver. |
+| **LiquidCrystal_I2C** `^1.1.4` | 16×2 LCD over I2C (PCF8574 backpack). |
 | **Preferences (NVS)** | Non-volatile storage of the user list and access mode. |
 
 ### 5.3 Messaging
@@ -191,13 +193,15 @@ Because the user list and the access mode are sent as retained messages, the bro
 | 1 | RC522 RFID reader + cards/fobs | **3.3 V only** |
 | 1 | 4×4 membrane keypad | |
 | 1 | SG90 micro servo | Powered from an **external 5 V** supply |
-| 1 | IR flame sensor module (with DO pin) | Active-LOW digital output |
+| 1 | IR flame sensor module (4-pin: VCC, GND, DO, AO) | Uses DO only (active-LOW digital output); AO unused |
 | 1 | RGB LED, common cathode | |
 | 3 | 330 Ω resistors | One per LED colour |
 | 4 | 10 kΩ resistors | Pull-ups for keypad columns |
-| 1 | Active buzzer | |
+| 1 | Passive buzzer | + to GPIO 17, – to GND |
 | 1 | Tactile push button | |
-| 1 | 5 V power supply (≥ 1 A) | For the servo |
+| 1 | 16×2 LCD with I2C (PCF8574) backpack | 4-pin: GND, VCC, SDA, SCL. Powered from the external 5 V |
+| 1 | Bidirectional I2C logic level shifter (BSS138, 4-channel) | Between the 5 V LCD and the 3.3 V ESP32 |
+| 1 | 5 V power supply (≥ 1 A) | For the servo and LCD |
 | — | Breadboard, jumper wires, USB cable | |
 
 ### 6.2 Electrical Rules
@@ -205,6 +209,9 @@ Because the user list and the access mode are sent as retained messages, the bro
 - **The servo must have its own 5 V supply**, with its GND tied to the ESP32 GND. Powering the servo from the ESP32 causes voltage drops and random resets (brownouts).
 - **GPIO 34, 35, 36 and 39 are input-only and have no internal pull-up resistors.** Each keypad column needs an external 10 kΩ pull-up to 3.3 V.
 - **Do not use GPIO 6–11** (connected to the on-board flash) or **GPIO 12** (boot strapping pin).
+- **The LCD runs on the external 5 V supply**, not the ESP32's 3V3 (the backlight draws more current than the ESP32 regulator should supply). Its I2C backpack pulls SDA/SCL up to 5 V, and **ESP32 pins are not 5 V-tolerant**, so SDA/SCL go through a bidirectional level shifter (HV side = 5 V, LV side = ESP32 3V3).
+- **The flame sensor's VCC goes to 3.3 V**, so its DO output never exceeds 3.3 V.
+- **RC522 RST is tied to 3.3 V.** The firmware resets the chip in software, which frees GPIO 22 for the LCD's SCL.
 
 ---
 
@@ -219,15 +226,20 @@ Because the user list and the access mode are sent as retained messages, the bro
 | RGB LED — Green | G | **26** | Through 330 Ω |
 | RGB LED — Blue | B | **27** | Through 330 Ω |
 | RGB LED — Common | GND | GND | Common cathode (HIGH = on) |
-| Flame Sensor | DO | **15** | Active-LOW; falling-edge interrupt; `INPUT_PULLUP` so an unplugged sensor reads "no fire" |
+| Flame Sensor | VCC / GND | 3V3 / GND | **3.3 V only**, so DO never drives 5 V into the ESP32 |
+| Flame Sensor | DO | **15** | Active-LOW; falling-edge interrupt; `INPUT_PULLUP` so an unplugged sensor reads "no fire". Trigger threshold set with the module's potentiometer |
+| Flame Sensor | AO | — | Not connected (ADC1 pins are used by the keypad; ADC2 does not work with Wi-Fi on) |
 | RC522 | SCK | **18** | VSPI |
 | RC522 | MISO | **19** | VSPI |
 | RC522 | MOSI | **23** | VSPI |
 | RC522 | SDA (SS) | **5** | Chip select |
-| RC522 | RST | **22** | |
+| RC522 | RST | 3V3 | Tied high; firmware uses soft reset |
 | RC522 | 3.3V / GND | 3V3 / GND | |
 | Keypad | Rows R1–R4 | **32, 33, 14, 4** | Outputs |
 | Keypad | Columns C1–C4 | **34, 35, 36, 39** | Inputs + 10 kΩ pull-up to 3.3 V |
+| I2C LCD | VCC / GND | ext. 5 V / GND | External 5 V supply; GND shared with ESP32 |
+| I2C LCD | SDA | **21** | Through level shifter; address auto-detected (`0x27` or `0x3F`) |
+| I2C LCD | SCL | **22** | Through level shifter |
 
 Keypad layout:
 
@@ -273,9 +285,9 @@ Source: `codebase/src/main.cpp`.
 
 ### 9.1 Start-up Sequence (`setup()`)
 1. Start the serial console at **115200 baud**.
-2. Configure GPIO: button and flame sensor as `INPUT_PULLUP`; LED and buzzer as outputs; everything off.
+2. Configure GPIO: button and flame sensor as `INPUT_PULLUP`; LED and buzzer as outputs; everything off. Start I2C (SDA 21, SCL 22), look for the LCD at `0x27` / `0x3F`, and show "Starting..." (the firmware carries on without a display if none is found).
 3. Create the **lock mutex** that protects the servo and lock state.
-4. Attach the servo (50 Hz, 500–2400 µs pulse) and move it to **LOCKED (0°)**.
+4. Attach the servo (50 Hz, 500–2400 µs pulse), move it to **LOCKED (0°)**, and start the **servo task** (priority 2). From then on every lock/unlock only sets a target angle; the servo task ramps there in 5° steps every 40 ms (90° in about 0.7 s). Ramping avoids the current spike of a full 90° jump, which can sag the shared 5 V supply, stall the servo and garble the LCD. The LCD is re-initialised after each move as a safety net.
 5. Start the **fire task** (priority 3, higher than the main loop) and attach the **falling-edge interrupt** on the flame sensor pin. This happens *before* Wi-Fi, so a fire during boot still opens the door.
 6. Configure the keypad (rows HIGH, columns as inputs).
 7. Initialise SPI and the RC522 reader at maximum antenna gain; print its version register.
@@ -362,7 +374,7 @@ MQTT publishing is kept in the main loop because the MQTT library is not thread-
 - *Note:* the current firmware's `setup()` waits for Wi-Fi and MQTT before entering the main loop, so after a reboot RFID/keypad input is processed once the connection is established. The fire-safety unlock works throughout.
 
 ### 9.11 Hardware Test Firmware
-`codebase/src/hw_test.cpp` is a separate bring-up program (no Wi-Fi/MQTT) used to check wiring before running the main firmware. It cycles the RGB LED through red, green, blue, yellow, white and off, checks the RC522 version register, and reports keypad presses and column states. Serial commands: `l` (LED test), `r` (re-check RC522), `k` (keypad column check), `s` (RC522 self-test).
+`codebase/src/hw_test.cpp` is a separate bring-up program (no Wi-Fi/MQTT) used to check wiring before running the main firmware. It cycles the RGB LED through red, green, blue, yellow, white and off, checks the RC522 version register, reports keypad presses and column states, and scans the I2C bus and writes a test message to the LCD. Serial commands: `l` (LED test), `r` (re-check RC522), `k` (keypad column check), `s` (RC522 self-test), `d` (I2C scan + LCD test), `b` (buzzer active/passive test), `v` (servo lock/unlock cycle + sweep). Each key press also clicks the buzzer.
 
 ---
 
@@ -623,7 +635,7 @@ Pressing the button toggles the door. Useful for leaving the room without a card
 
 ### 14.5 Step 4 — Hardware Assembly
 1. Wire the components exactly as in [Section 7](#7-wiring-and-pin-assignment).
-2. Double-check: RC522 on **3.3 V**, servo on the **external 5 V** with **shared GND**, 10 kΩ pull-ups on the four keypad columns.
+2. Double-check: RC522 on **3.3 V** (RST tied to 3V3), servo and LCD on the **external 5 V** with **shared GND**, LCD SDA/SCL through the level shifter, 10 kΩ pull-ups on the four keypad columns.
 3. *(Recommended)* Flash the hardware test first:
    ```bash
    cd codebase
@@ -753,7 +765,9 @@ pio run
 | App icon stays orange | Phone on a different network or wrong host | Put phone on the same hotspot; pass `MOSQUITTO_HOST` |
 | Chrome can't connect | WebSocket listener not active | Re-run the setup script; confirm port 9001 is listening |
 | ESP32 resets when servo moves | Servo powered from ESP32 | Use external 5 V with shared GND |
-| RC522 version `0x00` or `0xFF` | Wiring or power fault | Check SPI wires and 3.3 V; run `hwtest` |
+| RC522 version `0x00` or `0xFF` | Wiring or power fault | Check SPI wires, 3.3 V, and that RST is tied to 3V3; run `hwtest` |
+| `[LCD] Not found` on serial | I2C wiring, power or address | Run `hwtest` and press `d` for an I2C scan; check SDA→21, SCL→22, 5 V and shared GND, level shifter LV/HV sides |
+| LCD lights but shows blank boxes / no text | Contrast | Turn the blue contrast potentiometer on the LCD backpack |
 | Keypad keys missing or random | Missing column pull-ups | Add 10 kΩ from each column to 3.3 V |
 | Fire alert at boot with no flame | Sensor sensitivity too high or wiring | Turn the sensor's potentiometer; check DO wire |
 | Users not reaching door | App was disconnected when saving | Reconnect and re-save, or delete/re-add a user to republish |
@@ -805,7 +819,7 @@ This option is not part of the main system described in this document. Its setup
 7. **Real lock hardware** (solenoid / electric strike) with battery backup.
 8. **Smoke and temperature sensing** to complement the flame sensor.
 9. **Multiple doors**, each with its own device ID, managed from the same app.
-10. **Local OLED/LCD display** showing prompts and status.
+10. **Larger graphical display** (e.g. OLED/TFT) with icons in place of the 16×2 text LCD.
 
 ---
 

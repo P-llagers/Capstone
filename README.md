@@ -41,7 +41,7 @@ The ESP32 and the app talk over **MQTT** (a local Mosquitto broker by default, A
 | Layer | Technology |
 | :--- | :--- |
 | Microcontroller | ESP32 DevKit C V4, Arduino framework, PlatformIO |
-| Firmware libraries | PubSubClient, ArduinoJson, ESP32Servo, MFRC522 |
+| Firmware libraries | PubSubClient, ArduinoJson, ESP32Servo, MFRC522, LiquidCrystal_I2C |
 | Messaging | Eclipse Mosquitto (default) · AWS IoT Core (optional) |
 | Backend | Supabase: PostgreSQL, Row Level Security, Auth, Realtime |
 | App | Flutter (`supabase_flutter`, `mqtt_client`) |
@@ -52,10 +52,11 @@ The ESP32 and the app talk over **MQTT** (a local Mosquitto broker by default, A
 | :--- | :--- |
 | SG90 servo (latch) | `13` (external 5 V, shared GND) |
 | Push button | `16` |
-| Active buzzer | `17` |
+| Passive buzzer | `17` (TX2) |
 | RGB LED (R / G / B) | `25` / `26` / `27` |
-| Flame sensor (DO) | `15` |
-| RC522 RFID (SCK / MISO / MOSI / SS / RST) | `18` / `19` / `23` / `5` / `22` (**3.3 V only**) |
+| Flame sensor (DO) | `15` (VCC on 3.3 V, AO unused) |
+| RC522 RFID (SCK / MISO / MOSI / SS / RST) | `18` / `19` / `23` / `5` / tied to 3V3 (**3.3 V only**) |
+| I2C LCD 16×2 (SDA / SCL) | `21` / `22` (VCC on **external 5 V**, through an I2C level shifter) |
 | 4×4 keypad rows / columns | `32, 33, 14, 4` / `34, 35, 36, 39` (10 kΩ pull-ups) |
 
 See [docs/ARCHITECTURE.md §2](docs/ARCHITECTURE.md#2-esp32-devkit-c-v4-pinout-map) for the full wiring notes.
@@ -85,7 +86,7 @@ capstone/
 3. **Firmware:** copy `codebase/secrets.example.h` to `codebase/secrets.h`, fill in your Wi-Fi details and `MOSQUITTO_HOST`, then:
    ```bash
    cd codebase
-   pio run -e hwtest -t upload -t monitor   # optional: check the LED, RFID and keypad wiring first
+   pio run -e hwtest -t upload -t monitor   # optional: check the LED, RFID, keypad and LCD wiring first
    pio run -t upload -t monitor
    ```
 4. **App:** copy `app/env.example.json` to `app/env.json` and add your Supabase URL and publishable key, then:

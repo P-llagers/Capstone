@@ -34,6 +34,8 @@ This document is the single source of truth shared across **Firmware (`codebase/
 > - **SG90 Servo MUST use an external 5V supply** with a **shared GND** to prevent brownout resets.
 > - **GPIO 34, 35, 36, 39 are input-only with NO internal pull-ups.** Add a **10 kΩ pull-up to 3.3V** on each keypad column.
 > - Do **not** use GPIO `6–11` (flash) or `12` (boot strapping).
+> - **I2C LCD runs on the external 5V supply** (shared GND). Its PCF8574 backpack pulls SDA/SCL up to 5V, and ESP32 pins are **not 5V-tolerant**: put a **bidirectional I2C level shifter** (BSS138 type, HV = 5V, LV = 3V3) between the LCD and GPIO 21/22.
+> - **RC522 `RST` is tied to 3V3** (firmware does a soft reset), so GPIO 22 is free for I2C SCL.
 
 | Component | Signal | ESP32 GPIO | Notes |
 | :--- | :--- | :--- | :--- |
@@ -44,27 +46,37 @@ This document is the single source of truth shared across **Firmware (`codebase/
 | **RGB LED — Green** | `G` | `26` | 330 Ω in series (GPIO → resistor → LED pin) |
 | **RGB LED — Blue** | `B` | `27` | 330 Ω in series (GPIO → resistor → LED pin) |
 | **RGB LED — common** | `GND` | `GND` | Common-cathode LED (HIGH = on) |
-| **Flame Sensor** | `DO` | `15` | Active-LOW (LOW = fire detected). `INPUT_PULLUP`, so an unplugged sensor reads "no fire". **Falling-edge interrupt.** |
+| **Flame Sensor** | `VCC` | `3V3` | **3.3V only**, so DO never drives 5V into the ESP32 |
+| **Flame Sensor** | `GND` | `GND` | |
+| **Flame Sensor** | `DO` | `15` | Active-LOW (LOW = fire detected). `INPUT_PULLUP`, so an unplugged sensor reads "no fire". **Falling-edge interrupt.** Threshold set by the module's potentiometer. |
+| **Flame Sensor** | `AO` | — | **Not connected.** All ADC1 pins (32–39) are used by the keypad, and ADC2 does not work while Wi-Fi is on. |
 | **RC522 RFID** | `SCK` | `18` | VSPI SCK |
 | **RC522 RFID** | `MISO` | `19` | VSPI MISO |
 | **RC522 RFID** | `MOSI` | `23` | VSPI MOSI |
 | **RC522 RFID** | `SDA (SS)` | `5` | Chip select |
-| **RC522 RFID** | `RST` | `22` | Reset |
+| **RC522 RFID** | `RST` | `3V3` | Tied high, not a GPIO. Firmware uses soft reset (`MFRC522::UNUSED_PIN`). |
+| **I2C LCD (16×2)** | `VCC` | ext. `5V` | External 5V supply (same one as the servo), **not** the ESP32's 3V3 |
+| **I2C LCD (16×2)** | `GND` | `GND` | Common GND with the ESP32 and external supply |
+| **I2C LCD (16×2)** | `SDA` | `21` | Via level shifter. Address auto-detected (`0x27` or `0x3F`) |
+| **I2C LCD (16×2)** | `SCL` | `22` | Via level shifter |
 | **4×4 Keypad** | Rows `R1..R4` | `32, 33, 14, 4` | `OUTPUT` |
 | **4×4 Keypad** | Cols `C1..C4` | `34, 35, 36, 39` | `INPUT` + 10 kΩ pull-up to 3.3V |
 
 ---
 
-## 3. RGB LED & Buzzer State Table
+## 3. RGB LED, Buzzer & LCD State Table
 
-| System State | RGB Color | Buzzer |
-| :--- | :--- | :--- |
-| **Locked (Idle)** | Off | Silent |
-| **Access Granted / Unlocked** | Solid **Green** | Short double-chime |
-| **Access Denied (Bad PIN / RFID)** | Flash **Red** (2 s) | 1 long buzz (800 ms) |
-| **Enrollment Mode (Tap Card)** | Solid **Blue** | — |
-| **Wi-Fi / MQTT Disconnected** | Blinking **Yellow** | Silent |
-| **🔥 Fire Alert (Flame Sensor)** | Blinking **Red** rapidly | 3-pulse burst every 1 s |
+| System State | RGB Color | Buzzer | LCD (16×2) |
+| :--- | :--- | :--- | :--- |
+| **Locked (Idle)** | Off | Silent | `LOCKED` / `Card or PIN` (or `Tap your card` / `Enter your PIN` per access mode) |
+| **Typing a PIN** | — | Click per key | `PIN: ***` / `#=OK  *=Clear` (digits never shown) |
+| **Access Granted / Unlocked** | Solid **Green** | Unlock jingle (opening riff of *Megalovania*, ~3.5 s, non-blocking) | `Access granted` / `Welcome <name>` (2.5 s), then `UNLOCKED` / `Relock in Ns` |
+| **Access Denied (Bad PIN / RFID)** | Flash **Red** (2 s) | 1 long low tone (800 ms) | `ACCESS DENIED` / `Wrong PIN`, `Unknown card`, `Cards disabled` or `Keypad disabled` |
+| **Enrollment Mode (Tap Card)** | Solid **Blue** | — | `Enroll: tap card` / `Ns left`, then `Card captured` / `<UID>` |
+| **Wi-Fi / MQTT Disconnected** | Blinking **Yellow** | Silent | `Connecting...` / `Wi-Fi` or `MQTT broker` |
+| **🔥 Fire Alert (Flame Sensor)** | Blinking **Red** rapidly | 3-pulse burst every 1 s | `!! FIRE ALERT !!` / `Door unlocked` |
+
+The LCD is driven only from `loop()` (never from `fireTask`), so the fire screen appears within ~100 ms of the alert, or within ~1 s while MQTT is reconnecting. If no LCD answers on I2C at boot, the firmware runs without it.
 
 ---
 
@@ -90,7 +102,7 @@ Base prefix: `devices/Capstone-Device`
 
 ## 5. Fire Alert Behaviour (Firmware Logic)
 
-The flame sensor uses a **falling-edge interrupt** on GPIO 15. The ISR only wakes a dedicated FreeRTOS task (`fireTask`, priority 3, above `loop()`), which moves the servo. The door therefore opens even while `loop()` is blocked reconnecting to Wi-Fi/MQTT, and even before the first connection at boot. MQTT publishing stays in `loop()` (PubSubClient is not thread-safe), so fire events are sent as soon as MQTT is available.
+The flame sensor uses a **falling-edge interrupt** on GPIO 15. The ISR only wakes a dedicated FreeRTOS task (`fireTask`, priority 3, above `loop()`), which sets the servo target to UNLOCKED. All servo movement is done by `servoTask` (priority 2), which ramps the servo in 5° steps every 40 ms (90° in ~0.7 s) so the current spike of a full jump doesn't sag the shared 5V rail (stalled servo, garbled LCD); the LCD is re-initialised after every move. The door therefore opens even while `loop()` is blocked reconnecting to Wi-Fi/MQTT, and even before the first connection at boot. MQTT publishing stays in `loop()` (PubSubClient is not thread-safe), so fire events are sent as soon as MQTT is available.
 
 1. **Flame sensor DO goes LOW** (interrupt; still LOW after a 50 ms glitch check):
    - Servo immediately moves to **UNLOCKED (90°)** — evacuation route.
