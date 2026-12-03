@@ -68,10 +68,11 @@ This document is the single source of truth shared across **Firmware (`codebase/
 
 | System State | RGB Color | Buzzer | LCD (16×2) |
 | :--- | :--- | :--- | :--- |
-| **Locked (Idle)** | Off | Silent | `LOCKED` / `Card or PIN` (or `Tap your card` / `Enter your PIN` per access mode) |
+| **Locked (Idle)** | Off | Silent | `LOCKED` / `Card or PIN` (or `Tap your card` / `Enter your PIN` / `Card, then PIN` per access mode) |
+| **Card accepted, waiting for PIN** (`RFID_AND_PIN` only) | — | One click | `Card OK` / `Enter PIN Ns` (15 s), or `PIN timed out` / `Tap card again` |
 | **Typing a PIN** | — | Click per key | `PIN: ***` / `#=OK  *=Clear` (digits never shown) |
 | **Access Granted / Unlocked** | Solid **Green** | Unlock jingle (opening riff of *Megalovania*, ~3.5 s, non-blocking) | `Access granted` / `Welcome <name>` (2.5 s), then `UNLOCKED` / `Relock in Ns` |
-| **Access Denied (Bad PIN / RFID)** | Flash **Red** (2 s) | 1 long low tone (800 ms) | `ACCESS DENIED` / `Wrong PIN`, `Unknown card`, `Cards disabled` or `Keypad disabled` |
+| **Access Denied (Bad PIN / RFID)** | Flash **Red** (2 s) | 1 long low tone (800 ms) | `ACCESS DENIED` / `Wrong PIN`, `Unknown card`, `Cards disabled`, `Keypad disabled` or `Tap card first` |
 | **Enrollment Mode (Tap Card)** | Solid **Blue** | — | `Enroll: tap card` / `Ns left`, then `Card captured` / `<UID>` |
 | **Wi-Fi / MQTT Disconnected** | Blinking **Yellow** | Silent | `Connecting...` / `Wi-Fi` or `MQTT broker` |
 | **🔥 Fire Alert (Flame Sensor)** | Blinking **Red** rapidly | 3-pulse burst every 1 s | `!! FIRE ALERT !!` / `Door unlocked` |
@@ -94,9 +95,12 @@ Base prefix: `devices/Capstone-Device`
 | ESP32 → App | `.../enroll/result` | No | `{"status":"TIMEOUT"}` | No card tapped within 30 s |
 | ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"RFID","detail":"UNKNOWN_CARD"}` | Card not in allowed users |
 | ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"RFID","detail":"METHOD_DISABLED"}` | Credential type turned off by access mode |
+| ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"KEYPAD","detail":"CARD_FIRST"}` | `RFID_AND_PIN`: PIN typed without tapping a card first |
+| ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"RFID_PIN","detail":"WRONG_PIN"}` | `RFID_AND_PIN`: PIN does not belong to the tapped card's owner |
+| ESP32 → App | `.../data` | Yes | `{"state":"UNLOCKED","method":"RFID_PIN","user":"Cliff"}` | `RFID_AND_PIN`: card + matching PIN accepted |
 | App → ESP32 | `.../commands` | No | `{"command":"unlock","source":"APP","actor":"admin@example.com"}` | `lock` / `unlock` / `enroll` |
 | App → ESP32 | `.../users` | **Yes** | `{"users":[{"userId":"uuid","name":"Cliff","pin":"1234","rfidUid":"A1B2C3D4"}]}` | AllowedUsers sync |
-| App → ESP32 | `.../config` | **Yes** | `{"accessMode":"BOTH"}` | `RFID_ONLY` / `KEYPAD_ONLY` / `BOTH` (either one opens the door) |
+| App → ESP32 | `.../config` | **Yes** | `{"accessMode":"BOTH"}` | `RFID_ONLY` / `KEYPAD_ONLY` / `BOTH` (either one opens the door) / `RFID_AND_PIN` (card, then that user's PIN within 15 s) |
 
 ---
 

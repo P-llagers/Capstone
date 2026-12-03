@@ -61,7 +61,7 @@ To design and build a low-cost, network-connected smart door lock that supports 
 2. Authenticate users through **RFID cards (RC522)** and a **4×4 keypad PIN**.
 3. Let administrators **lock/unlock the door remotely** from a Flutter app.
 4. Let administrators **add and remove authorized users**, including capturing a new card's UID directly from the door reader ("card enrollment").
-5. Let administrators choose the **access mode**: RFID only, keypad only, or both.
+5. Let administrators choose the **access mode**: RFID only, keypad only, either one, or card **and** PIN (two-factor).
 6. **Log** every unlock, lock, denied attempt, and fire event to a cloud database.
 7. Automatically **unlock the door when a flame is detected** and alert the administrator.
 8. Automatically **re-lock** the door 10 seconds after it is opened.
@@ -320,7 +320,8 @@ The loop is **non-blocking** (no long delays), so all inputs stay responsive:
 2. The same card held on the reader is ignored for 2 seconds to avoid repeated triggers.
 3. If **enrollment mode** is active, the UID is sent to the app instead of being checked.
 4. Otherwise, if the access mode disallows RFID → **denied** (`METHOD_DISABLED`).
-5. If the UID matches an allowed user → **unlock**; otherwise → **denied** (`UNKNOWN_CARD`).
+5. If the UID matches no allowed user → **denied** (`UNKNOWN_CARD`).
+6. In `RFID_AND_PIN` mode, a known card does **not** unlock yet: the LCD shows `Card OK` / `Enter PIN`, and the card owner has **15 seconds** to type their PIN (see 9.5). In every other mode the door **unlocks** (method `RFID`).
 
 ### 9.5 Keypad Handling
 - Each key press gives a short click from the buzzer.
@@ -328,16 +329,20 @@ The loop is **non-blocking** (no long delays), so all inputs stay responsive:
 - `*` clears the entry. A half-typed PIN is cleared after **10 seconds of inactivity**.
 - The PIN itself is never printed to the serial console — only the number of digits.
 - If the access mode disallows the keypad → **denied** (`METHOD_DISABLED`). If the PIN matches a user → **unlock**; otherwise → **denied** (`WRONG_PIN`).
+- In `RFID_AND_PIN` mode the PIN is checked against the **tapped card's owner only**: match → **unlock** (method `RFID_PIN`); mismatch → **denied** (method `RFID_PIN`, `WRONG_PIN`); no card tapped first → **denied** (`CARD_FIRST`). Either way the card must be tapped again for the next try. If no PIN arrives within 15 s, the LCD shows `PIN timed out` and the card is forgotten.
 
 ### 9.6 Push Button
 A press toggles the door: locked → unlocked, unlocked → locked (method `BUTTON`, user `Local`). The button is not affected by the access mode.
 
 ### 9.7 Access Mode
-| Mode | RFID | Keypad | App / Button |
-| :--- | :---: | :---: | :---: |
-| `BOTH` (default) | ✅ | ✅ | ✅ |
-| `RFID_ONLY` | ✅ | ❌ | ✅ |
-| `KEYPAD_ONLY` | ❌ | ✅ | ✅ |
+| Mode | App label | Card alone | PIN alone | Card + PIN | App / Button |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| `BOTH` (default) | RFID or PIN | ✅ | ✅ | — | ✅ |
+| `RFID_ONLY` | RFID only | ✅ | ❌ | — | ✅ |
+| `KEYPAD_ONLY` | Keypad only | ❌ | ✅ | — | ✅ |
+| `RFID_AND_PIN` | RFID + PIN | ❌ | ❌ | ✅ | ✅ |
+
+`BOTH` means *either* credential; the name is kept so existing databases and devices stay valid. In `RFID_AND_PIN` mode a user without a registered card cannot enter with the keypad.
 
 The mode is received on the retained `config` topic and saved to NVS. Flash is only written when the value actually changes.
 
@@ -388,6 +393,8 @@ All topics start with `devices/Capstone-Device`.
 | ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"KEYPAD","detail":"WRONG_PIN"}` | Denied attempt |
 | ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"RFID","detail":"UNKNOWN_CARD"}` | Unknown card |
 | ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"RFID","detail":"METHOD_DISABLED"}` | Method turned off |
+| ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"KEYPAD","detail":"CARD_FIRST"}` | `RFID_AND_PIN`: PIN without a card |
+| ESP32 → App | `.../alerts` | No | `{"event":"ACCESS_DENIED","method":"RFID_PIN","detail":"WRONG_PIN"}` | `RFID_AND_PIN`: PIN not the card owner's |
 | ESP32 → App | `.../alerts` | No | `{"event":"FIRE_ALERT","method":"FLAME_SENSOR","detail":"Fire detected — door unlocked for evacuation"}` | Fire detected |
 | ESP32 → App | `.../alerts` | No | `{"event":"FIRE_CLEARED","method":"FLAME_SENSOR","detail":"No fire detected — door will auto-relock"}` | Fire cleared |
 | ESP32 → App | `.../enroll/result` | No | `{"status":"CAPTURED","uid":"A1B2C3D4"}` | Card captured during enrollment |
@@ -396,7 +403,7 @@ All topics start with `devices/Capstone-Device`.
 | App → ESP32 | `.../users` | **Yes** | `{"users":[{"userId":"uuid","name":"Cliff","pin":"1234","rfidUid":"A1B2C3D4"}]}` | Full authorized-user list |
 | App → ESP32 | `.../config` | **Yes** | `{"accessMode":"BOTH"}` | Access mode |
 
-**Method values:** `RFID`, `KEYPAD`, `APP`, `BUTTON`, `FLAME_SENSOR`, `AUTO_RELOCK`, `STARTUP`.
+**Method values:** `RFID`, `KEYPAD`, `RFID_PIN` (card + PIN mode), `APP`, `BUTTON`, `FLAME_SENSOR`, `AUTO_RELOCK`, `STARTUP`.
 
 **Quality of service:** the app publishes and subscribes with QoS 1 (at least once). The ESP32 MQTT buffer is set to 2048 bytes to fit the user list.
 
@@ -436,7 +443,7 @@ Schema file: `supabase/schema.sql` (safe to re-run). Incremental migrations are 
 | Column | Type | Notes |
 | :--- | :--- | :--- |
 | `device_id` | `text` | Primary key |
-| `access_mode` | `text` | `RFID_ONLY`, `KEYPAD_ONLY`, `BOTH` (default) |
+| `access_mode` | `text` | `RFID_ONLY`, `KEYPAD_ONLY`, `BOTH` (default, card or PIN), `RFID_AND_PIN` |
 | `updated_at` | `timestamptz` | |
 | `updated_by` | `text` | Admin email |
 
@@ -474,6 +481,7 @@ A partial unique index allows **only one active fire alert per device**, so seve
 | `002_unique_pin_and_active_fire.sql` | Unique PINs; one active fire alert per device |
 | `003_access_mode_and_room_temp.sql` | Adds `device_settings` (plus temperature columns later removed) |
 | `004_remove_room_temp.sql` | Removes the temperature/humidity columns (sensor dropped from the project) |
+| `005_rfid_and_pin_mode.sql` | Allows the `RFID_AND_PIN` access mode |
 
 New databases only need `schema.sql`; the migrations are for databases created with an earlier version.
 
@@ -577,7 +585,7 @@ Source: `app/lib/`.
 3. ESP32 updates its list; the removed card/PIN is now denied.
 
 ### 13.7 Changing the Access Mode
-1. Admin selects *RFID*, *Keypad*, or *Both*.
+1. Admin selects *RFID only*, *Keypad only*, *RFID or PIN*, or *RFID + PIN* under **Door Access Method** on the dashboard.
 2. App saves it to `device_settings` and publishes it to `config` (retained).
 3. ESP32 applies it immediately and stores it in NVS.
 
@@ -740,8 +748,12 @@ pio run
 | 13 | Auto-relock | Unlock by any method, wait | Locks after 10 s, method `AUTO_RELOCK` |
 | 14 | Remote unlock/lock | Tap Unlock, then Lock in app | Servo follows; user shown as admin email |
 | 15 | Push button | Press button twice | Unlock, then lock (method `BUTTON`) |
-| 16 | RFID-only mode | Set *RFID*, then try PIN | PIN denied (`METHOD_DISABLED`); card works |
-| 17 | Keypad-only mode | Set *Keypad*, then tap card | Card denied (`METHOD_DISABLED`); PIN works |
+| 16 | RFID-only mode | Set *RFID only*, then try PIN | PIN denied (`METHOD_DISABLED`); card works |
+| 17 | Keypad-only mode | Set *Keypad only*, then tap card | Card denied (`METHOD_DISABLED`); PIN works |
+| 17a | Card + PIN mode | Set *RFID + PIN*, tap card, type own PIN | LCD `Card OK`, then unlock; log shows `UNLOCKED via RFID_PIN` |
+| 17b | Card + PIN: wrong owner | Tap user A's card, type user B's PIN | Denied (`WRONG_PIN`) |
+| 17c | Card + PIN: no card | Type a valid PIN without tapping | Denied (`CARD_FIRST`) |
+| 17d | Card + PIN: timeout | Tap card, wait 15 s | LCD `PIN timed out`; door stays locked |
 | 18 | Delete user | Delete a user, tap their card | Denied |
 | 19 | Fire alert | Hold a lighter flame near the sensor | Door unlocks, red flashing, alarm; red banner in app |
 | 20 | Lock during fire | Tap Lock while fire active | Door stays open |

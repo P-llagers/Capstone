@@ -12,7 +12,7 @@ The ESP32 and the app talk over **MQTT** (a local Mosquitto broker by default, A
 ## Features
 
 - **Multiple ways to unlock:** RFID card (RC522), 4×4 keypad PIN, remote unlock from the app, and a local override button.
-- **Access mode:** the admin chooses `RFID_ONLY`, `KEYPAD_ONLY` or `BOTH`.
+- **Access mode:** the admin chooses **RFID only**, **Keypad only**, **RFID or PIN** (either one), or **RFID + PIN** (tap the card, then type that user's PIN).
 - **Card enrollment from the door:** tap **Scan Card** in the app, tap the new card on the reader, and its UID fills in automatically.
 - **Auto-relock** 10 seconds after the door opens.
 - **Fire-safety unlock:** the flame sensor triggers an interrupt and a dedicated FreeRTOS task. The door opens even while Wi-Fi or MQTT is down, the app shows a fire alert, and lock commands are refused until the fire clears.

@@ -21,3 +21,16 @@ flutter:
   uses-material-design: true
   assets:
     - assets/certs/
+  # Terminal font for the cyberpunk theme. Bundled (OFL, see
+  # assets/fonts/OFL.txt) so it works offline and its bold weights also
+  # render on Flutter Web, which otherwise only loads regular-weight Roboto.
+  fonts:
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf
+        - asset: assets/fonts/JetBrainsMono-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/JetBrainsMono-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/JetBrainsMono-ExtraBold.ttf
+          weight: 800
