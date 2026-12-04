@@ -108,6 +108,7 @@ const unsigned long ENROLL_TIMEOUT_MS = 30000UL; // enrollment mode waits 30 s f
 const unsigned long RFID_REPEAT_MS   = 2000UL;   // ignore the same card held on the reader
 const unsigned long KEYPAD_DEBOUNCE_MS = 30;
 const unsigned long PIN_IDLE_MS      = 10000UL;  // clear a half-typed PIN after 10 s idle
+const unsigned long CARD_PIN_WAIT_MS = 15000UL;  // RFID_AND_PIN: time to type the PIN after the card
 const size_t        PIN_LENGTH       = 4;        // app enforces 4-digit PINs
 const unsigned long LCD_REFRESH_MS   = 100;      // max LCD redraw rate
 const unsigned long LCD_MSG_MS       = 2500UL;   // how long "Access granted" etc. stays up
@@ -128,8 +129,15 @@ volatile bool pendingFireClearPublish  = false;
 
 // Which credentials may open the door. Set from the app via the retained
 // .../config message and cached in NVS so it survives reboots and offline boots.
-enum AccessMode { ACCESS_BOTH, ACCESS_RFID_ONLY, ACCESS_KEYPAD_ONLY };
+//   ACCESS_BOTH         card OR PIN (wire value "BOTH", kept for compatibility)
+//   ACCESS_RFID_AND_PIN card, then that same user's PIN (two-factor)
+enum AccessMode { ACCESS_BOTH, ACCESS_RFID_ONLY, ACCESS_KEYPAD_ONLY, ACCESS_RFID_AND_PIN };
 AccessMode accessMode = ACCESS_BOTH;
+
+// RFID_AND_PIN: the accepted card that is waiting for its owner's PIN. Kept as
+// the UID, not a pointer, because a users sync replaces allowedUsers.
+String        cardPendingUid;
+unsigned long cardPendingUntil = 0;
 
 // Allowed users, synced from the app via the retained .../users message and
 // cached in NVS, so RFID/keypad still work after a reboot without the broker.
@@ -164,6 +172,7 @@ TaskHandle_t      fireTaskHandle = nullptr;
 // ─── Forward Declarations ─────────────────────────────────────────────────────
 void connectToMqtt();
 void messageHandler(char* topic, byte* payload, unsigned int length);
+void keyClick();
 
 // ─── RGB LED Helpers ──────────────────────────────────────────────────────────
 // setRgbRaw is used by fireTask; everything else goes through setRgb, which is
@@ -350,6 +359,9 @@ void lcdUpdate(bool force = false) {
     top = "PIN: ";
     for (size_t i = 0; i < pinEntry.length(); i++) top += '*';
     bottom = "#=OK  *=Clear";
+  } else if (cardPendingUid.length()) {
+    long left = (long)(cardPendingUntil - millis()) / 1000 + 1;
+    top = "Card OK";  bottom = "Enter PIN " + String(left < 0 ? 0 : left) + "s";
   } else if (currentLockState == UNLOCKED) {
     long left = (long)(AUTO_RELOCK_MS - (millis() - unlockTime)) / 1000 + 1;
     top = "UNLOCKED";  bottom = "Relock in " + String(left < 0 ? 0 : left) + "s";
@@ -357,8 +369,9 @@ void lcdUpdate(bool force = false) {
     top = "LOCKED";
     switch (accessMode) {
       case ACCESS_RFID_ONLY:   bottom = "Tap your card";  break;
-      case ACCESS_KEYPAD_ONLY: bottom = "Enter your PIN"; break;
-      default:                 bottom = "Card or PIN";    break;
+      case ACCESS_KEYPAD_ONLY:  bottom = "Enter your PIN"; break;
+      case ACCESS_RFID_AND_PIN: bottom = "Card, then PIN"; break;
+      default:                  bottom = "Card or PIN";    break;
     }
   }
   lcdWriteRow(0, top);
@@ -442,6 +455,7 @@ void publishAccessDenied(const char* method, const char* detail) {
   const bool isRfid = strcmp(method, "RFID") == 0;
   const char* why = strcmp(detail, "UNKNOWN_CARD") == 0 ? "Unknown card"
                   : strcmp(detail, "WRONG_PIN") == 0    ? "Wrong PIN"
+                  : strcmp(detail, "CARD_FIRST") == 0   ? "Tap card first"
                   : strcmp(detail, "METHOD_DISABLED") == 0
                         ? (isRfid ? "Cards disabled" : "Keypad disabled")
                         : detail;
@@ -454,19 +468,21 @@ void publishAccessDenied(const char* method, const char* detail) {
   if (currentLockState == UNLOCKED) ledGreen(); else ledOff();
 }
 
-// ─── Access Mode (RFID / Keypad / Both) ───────────────────────────────────────
+// ─── Access Mode (RFID / Keypad / either / card + PIN) ───────────────────────
 const char* accessModeName(AccessMode m) {
   switch (m) {
-    case ACCESS_RFID_ONLY:   return "RFID_ONLY";
-    case ACCESS_KEYPAD_ONLY: return "KEYPAD_ONLY";
-    default:                 return "BOTH";
+    case ACCESS_RFID_ONLY:    return "RFID_ONLY";
+    case ACCESS_KEYPAD_ONLY:  return "KEYPAD_ONLY";
+    case ACCESS_RFID_AND_PIN: return "RFID_AND_PIN";
+    default:                  return "BOTH";
   }
 }
 
 bool parseAccessMode(const char* s, AccessMode& out) {
-  if (strcmp(s, "BOTH") == 0)        { out = ACCESS_BOTH;        return true; }
-  if (strcmp(s, "RFID_ONLY") == 0)   { out = ACCESS_RFID_ONLY;   return true; }
-  if (strcmp(s, "KEYPAD_ONLY") == 0) { out = ACCESS_KEYPAD_ONLY; return true; }
+  if (strcmp(s, "BOTH") == 0)         { out = ACCESS_BOTH;         return true; }
+  if (strcmp(s, "RFID_ONLY") == 0)    { out = ACCESS_RFID_ONLY;    return true; }
+  if (strcmp(s, "KEYPAD_ONLY") == 0)  { out = ACCESS_KEYPAD_ONLY;  return true; }
+  if (strcmp(s, "RFID_AND_PIN") == 0) { out = ACCESS_RFID_AND_PIN; return true; }
   return false;
 }
 
@@ -756,8 +772,28 @@ void readRfid() {
 
   if (!requireAccessMethod("RFID")) return;
   const AllowedUser* user = findUserByUid(uid);
-  if (user) unlock("RFID", user->name.c_str());
-  else      publishAccessDenied("RFID", "UNKNOWN_CARD");
+  if (!user) { publishAccessDenied("RFID", "UNKNOWN_CARD"); return; }
+
+  if (accessMode == ACCESS_RFID_AND_PIN) {
+    // First factor OK. The door opens only after this card's owner types their PIN.
+    cardPendingUid   = uid;
+    cardPendingUntil = millis() + CARD_PIN_WAIT_MS;
+    pinEntry = "";  // a half-typed PIN from before the tap must not count
+    keyClick();
+    lcdUpdate(/*force=*/true);
+    Serial.printf("[RFID] Card OK (%s) — waiting for PIN.\n", user->name.c_str());
+    return;
+  }
+  unlock("RFID", user->name.c_str());
+}
+
+// RFID_AND_PIN: forget a tapped card whose PIN never came.
+void checkCardPinTimeout() {
+  if (!cardPendingUid.length() || (long)(millis() - cardPendingUntil) < 0) return;
+  cardPendingUid = "";
+  pinEntry = "";
+  Serial.println("[RFID+PIN] No PIN in time — card must be tapped again.");
+  lcdShowMessage("PIN timed out", "Tap card again");
 }
 
 // ─── Keypad (4x4) ────────────────────────────────────────────────────────────
@@ -786,6 +822,17 @@ void submitPin() {
   String pin = pinEntry;
   pinEntry = "";
   if (!requireAccessMethod("KEYPAD")) return;
+
+  if (accessMode == ACCESS_RFID_AND_PIN) {
+    if (!cardPendingUid.length()) { publishAccessDenied("KEYPAD", "CARD_FIRST"); return; }
+    // The PIN must belong to the card's owner, not just to any user.
+    const AllowedUser* owner = findUserByUid(cardPendingUid);  // null if deleted meanwhile
+    cardPendingUid = "";
+    if (owner && owner->pin == pin) unlock("RFID_PIN", owner->name.c_str());
+    else                            publishAccessDenied("RFID_PIN", "WRONG_PIN");
+    return;
+  }
+
   const AllowedUser* user = findUserByPin(pin);
   if (user) unlock("KEYPAD", user->name.c_str());
   else      publishAccessDenied("KEYPAD", "WRONG_PIN");
@@ -857,6 +904,7 @@ void messageHandler(char* topic, byte* payload, unsigned int length) {
     if (mode != accessMode) {  // retained msg arrives on every reconnect; avoid needless flash writes
       accessMode = mode;
       saveAccessMode();
+      cardPendingUid = "";     // a card tapped under the old mode no longer counts
     }
     Serial.printf("[CONFIG] Access mode: %s\n", accessModeName(accessMode));
     return;
@@ -1093,6 +1141,7 @@ void loop() {
     readRfid();
     readKeypad();
     checkEnrollmentTimeout();
+    checkCardPinTimeout();
     checkAutoRelock();
   }
   melodyUpdate();

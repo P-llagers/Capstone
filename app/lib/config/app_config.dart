@@ -12,6 +12,12 @@ class AppConfig {
     defaultValue: 'YOUR_SUPABASE_ANON_KEY',
   );
 
+  /// False when the app was started without env.json, so the placeholder
+  /// values above are still in use and every Supabase request would fail.
+  static bool get isSupabaseConfigured =>
+      !supabaseUrl.contains('YOUR_PROJECT_REF') &&
+      !supabaseAnonKey.startsWith('YOUR_');
+
   // MQTT broker selection: 'mosquitto' (local dev, plain TCP 1883) or 'aws'
   // (AWS IoT Core, mutual TLS 8883). Topics and payloads are identical.
   // Pass --dart-define=MQTT_BROKER=aws to switch.

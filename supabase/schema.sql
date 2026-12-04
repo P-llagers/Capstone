@@ -38,8 +38,9 @@ create table if not exists public.device_state (
 -- ─── 2b. Device Settings (set from the app, pushed to ESP32 via retained .../config) ─
 create table if not exists public.device_settings (
   device_id   text primary key,
+  -- BOTH = card OR PIN; RFID_AND_PIN = card, then that user's PIN
   access_mode text not null default 'BOTH'
-              check (access_mode in ('RFID_ONLY', 'KEYPAD_ONLY', 'BOTH')),
+              check (access_mode in ('RFID_ONLY', 'KEYPAD_ONLY', 'BOTH', 'RFID_AND_PIN')),
   updated_at  timestamptz not null default now(),
   updated_by  text                             -- admin email
 );
@@ -52,7 +53,7 @@ create table if not exists public.access_logs (
   id          bigint generated always as identity primary key,
   device_id   text not null,
   event       text not null,       -- UNLOCKED | LOCKED | ACCESS_DENIED | FIRE_ALERT | FIRE_CLEARED
-  method      text not null,       -- RFID | KEYPAD | APP | BUTTON | FLAME_SENSOR | AUTO_RELOCK | STARTUP
+  method      text not null,       -- RFID | KEYPAD | RFID_PIN | APP | BUTTON | FLAME_SENSOR | AUTO_RELOCK | STARTUP
   "user"      text not null,
   detail      text not null default '',
   created_at  timestamptz not null default now()

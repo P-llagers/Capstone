@@ -50,6 +50,12 @@ void main() {
       final s = DeviceSettings.fromMap({'access_mode': 'RFID_ONLY'});
       expect(s.accessMode, AccessMode.rfidOnly);
     });
+
+    test('RFID_AND_PIN is two-factor, BOTH stays "either"', () {
+      expect(AccessMode.fromWire('RFID_AND_PIN'), AccessMode.rfidAndPin);
+      expect(AccessMode.both.wireValue, 'BOTH');
+      expect(AccessMode.both.label, 'RFID or PIN');
+    });
   });
 
   group('LockStatus', () {
